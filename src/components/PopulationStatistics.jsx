@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { supabase } from '../lib/supabase';
+import { supabase, fetchAllRows } from '../lib/supabase';
 import { escapeLike } from '../lib/querySanitize';
 import { Users, User, Home, Search, BarChart2, Printer, FileSpreadsheet, Send, CheckCircle2, ChevronDown } from 'lucide-react';
 import EmptyState from './EmptyState';
@@ -340,13 +340,15 @@ const PopulationStatistics = ({ user }) => {
       return;
     }
     try {
-      const { data, error } = await supabase
-        .from('households')
-        .select('ward_village_group')
-        .eq('district', district)
-        .eq('township', township)
-        .ilike('ward_village_group', `%${escapeLike(group)}%`);
-      if (error) throw error;
+      const data = await fetchAllRows(() =>
+        supabase
+          .from('households')
+          .select('ward_village_group')
+          .eq('district', district)
+          .eq('township', township)
+          .ilike('ward_village_group', `%${escapeLike(group)}%`)
+          .order('id')
+      );
       const villageSet = new Set();
       (data || []).forEach(row => {
         const parts = (row.ward_village_group || '').split(/[,၊]/).map(p => p.trim()).filter(Boolean);

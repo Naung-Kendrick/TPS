@@ -123,7 +123,17 @@ function App() {
     };
 
     restoreSession();
-    return () => { mounted = false; };
+
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event) => {
+      if (event === 'SIGNED_OUT' && mounted) {
+        setUser(null);
+      }
+    });
+
+    return () => {
+      mounted = false;
+      subscription?.unsubscribe();
+    };
   }, []);
 
   // 2. 30-Minute Idle Timeout (Auto-Logout on inactivity)

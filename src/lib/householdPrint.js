@@ -375,7 +375,7 @@ export const printHouseholdPdf = (householdNo, members) => {
   <meta charset="utf-8" />
   <title>Household Registration — ${safeHtml(householdNo)}</title>
   <style>
-    @page { size: legal landscape; margin: 3mm; }
+    @page { size: legal landscape; margin: 6mm; }
     @font-face {
       font-family: 'Pyidaungsu';
       src: url('/assets/fonts/Pyidaungsu.ttf') format('truetype');
@@ -386,7 +386,7 @@ export const printHouseholdPdf = (householdNo, members) => {
     html, body { margin: 0; padding: 0; width: 100%; }
     body {
       font-family: 'Pyidaungsu', 'Padauk', 'Myanmar Text', 'Times New Roman', Times, serif;
-      font-size: 10px; color: #000; background: #fff;
+      font-size: 12px; color: #000; background: #fff;
       -webkit-print-color-adjust: exact !important;
       print-color-adjust: exact !important;
     }
@@ -398,53 +398,55 @@ export const printHouseholdPdf = (householdNo, members) => {
     .content .push { flex: 1; min-height: 12px; }
 
     /* ── Header ── */
-    .header { display: flex; align-items: center; gap: 0; padding-bottom: 5px; margin-bottom: 4px; }
-    .header .spacer { width: 60px; flex: 0 0 60px; }
+    .header { display: flex; align-items: center; gap: 0; padding-bottom: 6px; margin-bottom: 4px; }
+    .header .spacer { width: 64px; flex: 0 0 64px; }
     .header .center { flex: 1; text-align: center; }
-    .header .center .title { font-size: 17px; font-weight: 700; letter-spacing: 0.5px; }
-    .header .center .subtitle { font-size: 11px; margin-top: 2px; }
-    .header .center .dept { font-size: 10px; margin-top: 2px; font-style: italic; }
-    .header .flag { width: 60px; height: auto; flex: 0 0 60px; text-align: right; }
-    .header .flag img { width: 52px; height: auto; display: inline-block; border: 1px solid #000; }
-    .rule-double { border-top: 1px solid #000; border-bottom: 1px solid #000; height: 3px; margin: 0 0 6px 0; }
+    .header .center .title { font-size: 19px; font-weight: 700; letter-spacing: 0.5px; }
+    .header .center .subtitle { font-size: 13px; margin-top: 2px; font-weight: 600; }
+    .header .center .dept { font-size: 12px; margin-top: 2px; font-style: italic; }
+    .header .flag { width: 64px; height: auto; flex: 0 0 64px; text-align: right; }
+    .header .flag img { width: 54px; height: auto; display: inline-block; border: 1px solid #000; }
+    .rule-double { border-top: 1.5px solid #000; border-bottom: 1px solid #000; height: 3px; margin: 0 0 8px 0; }
 
     /* ── Info table ── */
-    .info { width: 100%; border-collapse: collapse; margin-bottom: 6px; font-size: 10px; }
-    .info td { padding: 2px 4px; vertical-align: top; }
+    .info { width: 100%; border-collapse: collapse; margin-bottom: 8px; font-size: 12px; }
+    .info td { padding: 3px 5px; vertical-align: top; }
     .info .lbl { font-weight: 700; white-space: nowrap; }
-    .info .val { border-bottom: 1px dotted #000; min-width: 60px; padding-bottom: 1px; }
+    .info .val { border-bottom: 1px dotted #000; min-width: 60px; padding-bottom: 1px; font-weight: 600; }
 
     /* ── Data table ── */
-    table.data { width: 100%; border-collapse: collapse; }
-    table.data th, table.data td { border: 1px solid #000; padding: 3px 4px; font-size: 9px; vertical-align: middle; }
-    table.data thead th { background: #ececec !important; font-weight: 700; text-align: center;
+    table.data { width: 100%; border-collapse: collapse; border: 2px solid #000000; }
+    table.data thead { display: table-header-group; }
+    table.data tr { break-inside: avoid; page-break-inside: avoid; }
+    table.data th, table.data td { border: 1.25px solid #000000; padding: 5px 6px; font-size: 12px; vertical-align: middle; line-height: 1.4; }
+    table.data thead th { background: #E8E8E8 !important; font-weight: 700; text-align: center; color: #000000; border-bottom: 2px solid #000000;
       -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
-    table.data tbody td { text-align: left; }
-    table.data tbody td.num { text-align: center; }
-    .head-badge { display: inline-block; margin-left: 3px; padding: 0 3px; border: 1px solid #000; font-size: 7px; font-weight: 700; letter-spacing: 0.5px; }
+    table.data tbody td { text-align: left; color: #000000; }
+    table.data tbody td.num { text-align: center; font-family: 'Segoe UI', Arial, sans-serif; font-variant-numeric: tabular-nums; font-weight: 600; }
+    .head-badge { display: inline-block; margin-left: 4px; padding: 0 4px; border: 1px solid #000; font-size: 9px; font-weight: 700; letter-spacing: 0.4px; }
 
     /* ── Stats bar ── */
     .stats-bar {
-      margin: 6px 0 5px; padding: 4px 10px;
-      border: 1px solid #bbb; background: #f0f0f0 !important;
+      margin: 8px 0 6px; padding: 5px 10px;
+      border: 1.25px solid #000; background: #f0f0f0 !important;
       -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important;
       display: flex; align-items: center; gap: 0;
-      font-size: 9.5px; font-family: 'Segoe UI', Arial, sans-serif;
+      font-size: 11.5px; font-family: 'Segoe UI', Arial, sans-serif;
     }
     .stats-bar .item { padding: 0 10px; }
     .stats-bar .item:first-child { padding-left: 0; }
-    .stats-bar .sep { color: #999; }
+    .stats-bar .sep { color: #666; }
     .stats-bar b { font-weight: 700; }
 
     /* ── Signatures ── */
     .footer { margin-top: 16px; display: flex; justify-content: space-between; gap: 32px; }
-    .sig { flex: 1; text-align: center; font-size: 10px; }
-    .sig-line { border-top: 1px solid #000; margin: 28px 8% 4px 8%; }
+    .sig { flex: 1; text-align: center; font-size: 12px; }
+    .sig-line { border-top: 1.25px solid #000; margin: 28px 8% 4px 8%; }
     .sig .role { font-weight: 700; }
-    .sig .name { font-style: italic; color: #333; margin-top: 1px; font-size: 9px; }
+    .sig .name { font-style: italic; color: #333; margin-top: 2px; font-size: 11px; }
 
     /* ── Doc footer ── */
-    .doc-footer { margin-top: 10px; padding-top: 3px; border-top: 1px solid #000; display: flex; justify-content: space-between; font-size: 8.5px; color: #333; }
+    .doc-footer { margin-top: 10px; padding-top: 4px; border-top: 1.25px solid #000; display: flex; justify-content: space-between; font-size: 10px; color: #333; }
 
     /* ── Print toolbar ── */
     .actions { position: sticky; top: 0; z-index: 10; background: #f4f4f4; border-bottom: 1px solid #ccc; padding: 7px 14px; display: flex; justify-content: space-between; align-items: center; font-family: 'Segoe UI', Arial, sans-serif; }

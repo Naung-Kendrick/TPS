@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { supabase } from '../lib/supabase';
+import { supabase, fetchAllRows } from '../lib/supabase';
 import { escapeLike } from '../lib/querySanitize';
 import { Users, MapPin, Globe, Briefcase, Search, Printer, Send, CheckCircle2, ChevronDown } from 'lucide-react';
 import { printDemographicDashboard } from '../lib/statisticsPrint';
@@ -748,13 +748,15 @@ const DemographicDashboard = ({ user }) => {
   const loadVillagesForGroup = async (district, township, group) => {
     if (!district || !township || !group) { setFilteredVillages([]); return; }
     try {
-      const { data, error } = await supabase
-        .from('households')
-        .select('ward_village_group')
-        .eq('district', district)
-        .eq('township', township)
-        .ilike('ward_village_group', `%${escapeLike(group)}%`);
-      if (error) throw error;
+      const data = await fetchAllRows(() =>
+        supabase
+          .from('households')
+          .select('ward_village_group')
+          .eq('district', district)
+          .eq('township', township)
+          .ilike('ward_village_group', `%${escapeLike(group)}%`)
+          .order('id')
+      );
       const villageSet = new Set();
       (data || []).forEach(row => {
         (row.ward_village_group || '').split(/[,၊]/).map(p => p.trim()).filter(Boolean).forEach(p => {

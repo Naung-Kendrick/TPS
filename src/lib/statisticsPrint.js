@@ -517,7 +517,7 @@ export const printStatistics = ({
   const MAX_REL_COLS = 15;
   const displayReligions = allReligions.slice(0, MAX_REL_COLS);
   const hasMoreReligions = allReligions.length > MAX_REL_COLS;
-  const relThs = displayReligions.map(r => `<th class="vertical" style="width:28px">${safeHtml(r)}</th>`).join('');
+  const relThs = displayReligions.map(r => `<th class="vertical"><span class="vtext">${safeHtml(r)}</span></th>`).join('');
 
   const table1Header = `
     <thead>
@@ -662,7 +662,7 @@ export const printStatistics = ({
   const MAX_NAT_COLS = 12;
   const displayNats = uniqueNormalizedNats.slice(0, MAX_NAT_COLS);
   const hasMoreNats = uniqueNormalizedNats.length > MAX_NAT_COLS;
-  const natThs = displayNats.map(n => `<th class="vertical" style="width:32px">${safeHtml(n)}</th>`).join('');
+  const natThs = displayNats.map(n => `<th class="vertical"><span class="vtext">${safeHtml(n)}</span></th>`).join('');
 
   const makeTable2Block = (title, colLabel, statsArr) => {
     if (!statsArr || statsArr.length === 0) return '';
@@ -796,7 +796,7 @@ export const printStatistics = ({
   <meta charset="utf-8" />
   <title>Population Statistics — ${safeHtml(filterLine)}</title>
   <style>
-    @page { size: legal landscape; margin: 3mm; }
+    @page { size: legal landscape; margin: 6mm; }
     @font-face {
       font-family: 'Pyidaungsu';
       src: url('/assets/fonts/Pyidaungsu.ttf') format('truetype');
@@ -807,7 +807,7 @@ export const printStatistics = ({
     html, body { margin: 0; padding: 0; }
     body {
       font-family: 'Pyidaungsu', 'Padauk', 'Myanmar Text', 'Times New Roman', Times, serif;
-      font-size: 8.5px; color: #000; background: #fff;
+      font-size: 13px; color: #000; background: #fff;
       -webkit-print-color-adjust: exact !important;
       print-color-adjust: exact !important;
     }
@@ -829,98 +829,122 @@ export const printStatistics = ({
     .watermark img { width: 38%; max-width: 380px; opacity: 0.055; }
 
     /* ── Page wrapper ── */
-    .page { position: relative; z-index: 1; padding: 2px 4px 4px; }
+    .page { position: relative; z-index: 1; padding: 2px 4px 6px; }
 
     /* ── Header ── */
-    .header { display: flex; align-items: center; padding-bottom: 3px; margin-bottom: 2px; }
-    .header .logo { width: 44px; flex: 0 0 44px; }
-    .header .logo img { width: 40px; height: auto; }
+    .header { display: flex; align-items: center; padding-bottom: 6px; margin-bottom: 4px; }
+    .header .logo { width: 60px; flex: 0 0 60px; }
+    .header .logo img { width: 54px; height: auto; }
     .header .center { flex: 1; text-align: center; }
-    .header .center .org { font-size: 11px; font-weight: 700; letter-spacing: 0.4px; }
-    .header .center .dept { font-size: 9px; margin-top: 1px; }
-    .header .center .doc-title { font-size: 9px; margin-top: 2px; color: #333; }
-    .header .flag { width: 44px; flex: 0 0 44px; text-align: right; }
-    .header .flag img { width: 38px; height: auto; border: 1px solid #000; }
-    .rule { border-top: 1px solid #000; border-bottom: 1px solid #000; height: 2px; margin: 0 0 4px; }
+    .header .center .org { font-size: 18px; font-weight: 700; letter-spacing: 0.4px; }
+    .header .center .dept { font-size: 14px; margin-top: 2px; font-weight: 600; }
+    .header .center .doc-title { font-size: 13px; margin-top: 2px; color: #222; font-weight: 600; }
+    .header .flag { width: 60px; flex: 0 0 60px; text-align: right; }
+    .header .flag img { width: 50px; height: auto; border: 1px solid #000; }
+    .rule { border-top: 1.5px solid #000; border-bottom: 1px solid #000; height: 3px; margin: 0 0 8px; }
 
     /* ── Filter line ── */
     .filter-bar {
-      font-size: 8px; margin-bottom: 4px;
+      font-size: 12.5px; margin-bottom: 10px;
       display: flex; justify-content: space-between; align-items: center;
-      border: 1px solid #ccc; padding: 2px 6px; background: #f9f9f9;
+      border: 1px solid #bbb; padding: 5px 10px; background: #f9f9f9;
       -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important;
     }
 
     /* ── Section title ── */
     .section-title { 
-      font-size: 10px; 
+      font-size: 15px; 
       font-weight: 700; 
       text-transform: uppercase; 
-      letter-spacing: 0.8px; 
-      margin: 10px 0 6px; 
-      border-bottom: 2px solid #1A1A1A; 
+      letter-spacing: 0.6px; 
+      margin: 14px 0 6px; 
+      border-bottom: 2px solid #000000; 
       padding-bottom: 4px;
-      color: #1A1A1A;
+      color: #000000;
+      break-after: avoid;
+      page-break-after: avoid;
     }
 
     /* ── Table ── */
     table { 
       width: 100%; 
       border-collapse: collapse; 
-      margin-bottom: 12px; 
-      table-layout: fixed;
+      margin-bottom: 16px; 
+      table-layout: auto;
       border: 2px solid #000000;
     }
+    thead { display: table-header-group; }
+    tr { break-inside: avoid; page-break-inside: avoid; }
     th, td { 
-      border: 1px solid #000000;
-      padding: 10px 14px; 
-      font-size: 9px; 
+      border: 1.25px solid #000000;
+      padding: 7px 6px; 
+      font-size: 14px; 
       vertical-align: middle; 
-      line-height: 1.6;
+      line-height: 1.45;
       white-space: nowrap;
     }
     thead th { 
       background: #E8E8E8 !important; 
+      font-size: 13.5px;
       font-weight: 700; 
       text-align: center;
       color: #000000;
-      letter-spacing: 0.3px;
+      padding: 7px 5px;
+      letter-spacing: 0.2px;
+      border: 1.25px solid #000000;
       border-bottom: 2px solid #000000;
-      border-top: 1px solid #000000;
       -webkit-print-color-adjust: exact !important; 
       print-color-adjust: exact !important; 
     }
-    thead th:first-child { border-left: 1px solid #000000; }
-    thead th:last-child { border-right: 1px solid #000000; }
+    thead th:first-child { border-left: 2px solid #000000; }
+    thead th:last-child { border-right: 2px solid #000000; }
     th.group-header { 
       background: #D4D4D4 !important; 
       color: #000000;
+      font-size: 14px;
       font-weight: 700;
       border-bottom: 2px solid #000000;
     }
+    /* Keep transform off <th> itself so Chrome print never drops collapsed cell borders */
     th.vertical { 
-      writing-mode: vertical-rl; 
-      transform: rotate(180deg); 
-      white-space: nowrap; 
-      padding: 12px 6px; 
-      font-size: 8px;
-      line-height: 1.4;
+      padding: 10px 4px;
+      vertical-align: middle;
+      text-align: center;
+      min-width: 34px;
+      border: 1.25px solid #000000;
+      border-bottom: 2px solid #000000;
+    }
+    th.vertical .vtext {
+      display: inline-block;
+      writing-mode: vertical-rl;
+      transform: rotate(180deg);
+      white-space: nowrap;
+      font-size: 13.5px;
+      font-weight: 700;
+      line-height: 1.25;
+      color: #000000;
     }
     td { 
-      border: 1px solid #000000;
+      border: 1.25px solid #000000;
       background: #FFFFFF;
     }
     td.num { 
       text-align: center; 
-      font-family: 'Courier New', monospace; 
-      font-weight: 500;
+      font-family: 'Segoe UI', Arial, sans-serif;
+      font-variant-numeric: tabular-nums;
+      font-size: 14px;
+      font-weight: 600;
       color: #000000;
     }
     td.name { 
       text-align: left; 
-      font-weight: 500; 
+      font-size: 14px;
+      font-weight: 600; 
       white-space: normal;
       word-break: break-word;
+      min-width: 120px;
+      max-width: 240px;
+      padding: 7px 8px;
     }
     td.bold { font-weight: 700; }
     td.green { 
@@ -935,7 +959,9 @@ export const printStatistics = ({
     }
     tr.total-row td { 
       background: #E8E8E8 !important; 
+      font-size: 14.5px;
       font-weight: 700;
+      border: 1.25px solid #000000;
       border-top: 2px solid #000000;
       border-bottom: 2px solid #000000;
       -webkit-print-color-adjust: exact !important; 
@@ -943,7 +969,7 @@ export const printStatistics = ({
     }
 
     /* ── Doc footer ── */
-    .doc-footer { margin-top: 6px; padding-top: 2px; border-top: 1px solid #000; display: flex; justify-content: space-between; font-size: 7px; color: #444; }
+    .doc-footer { margin-top: 10px; padding-top: 4px; border-top: 1px solid #000; display: flex; justify-content: space-between; font-size: 10.5px; color: #333; }
   </style>
 </head>
 <body>
@@ -1099,7 +1125,7 @@ export const printDemographicDashboard = ({
   <meta charset="utf-8" />
   <title>Demographic Dashboard — ${safeHtml(filterLine)}</title>
   <style>
-    @page { size: legal landscape; margin: 3mm; }
+    @page { size: legal landscape; margin: 6mm; }
     @font-face {
       font-family: 'Pyidaungsu';
       src: url('/assets/fonts/Pyidaungsu.ttf') format('truetype');
@@ -1110,7 +1136,7 @@ export const printDemographicDashboard = ({
     html, body { margin: 0; padding: 0; }
     body {
       font-family: 'Pyidaungsu', 'Padauk', 'Myanmar Text', 'Times New Roman', Times, serif;
-      font-size: 8.5px; color: #000; background: #fff;
+      font-size: 13px; color: #000; background: #fff;
       -webkit-print-color-adjust: exact !important;
       print-color-adjust: exact !important;
     }
@@ -1132,75 +1158,81 @@ export const printDemographicDashboard = ({
     .watermark img { width: 38%; max-width: 380px; opacity: 0.055; }
 
     /* ── Page ── */
-    .page { position: relative; z-index: 1; padding: 2px 4px 4px; }
+    .page { position: relative; z-index: 1; padding: 2px 4px 6px; }
 
     /* ── Document header ── */
-    .header { display: flex; align-items: center; padding-bottom: 3px; margin-bottom: 2px; }
-    .header .logo { width: 44px; flex: 0 0 44px; }
-    .header .logo img { width: 40px; height: auto; }
+    .header { display: flex; align-items: center; padding-bottom: 6px; margin-bottom: 4px; }
+    .header .logo { width: 60px; flex: 0 0 60px; }
+    .header .logo img { width: 54px; height: auto; }
     .header .center { flex: 1; text-align: center; }
-    .header .center .org  { font-size: 11px; font-weight: 700; letter-spacing: 0.4px; }
-    .header .center .dept { font-size: 9px; margin-top: 1px; }
-    .header .center .doc-title { font-size: 9px; margin-top: 2px; color: #333; }
-    .header .flag { width: 44px; flex: 0 0 44px; text-align: right; }
-    .header .flag img { width: 38px; height: auto; border: 1px solid #000; }
-    .rule { border-top: 1px solid #000; border-bottom: 1px solid #000; height: 2px; margin: 0 0 4px; }
+    .header .center .org  { font-size: 18px; font-weight: 700; letter-spacing: 0.4px; }
+    .header .center .dept { font-size: 14px; margin-top: 2px; font-weight: 600; }
+    .header .center .doc-title { font-size: 13px; margin-top: 2px; color: #222; font-weight: 600; }
+    .header .flag { width: 60px; flex: 0 0 60px; text-align: right; }
+    .header .flag img { width: 50px; height: auto; border: 1px solid #000; }
+    .rule { border-top: 1.5px solid #000; border-bottom: 1px solid #000; height: 3px; margin: 0 0 8px; }
 
     /* ── Filter bar ── */
     .filter-bar {
-      font-size: 8px; margin-bottom: 5px;
+      font-size: 12.5px; margin-bottom: 10px;
       display: flex; justify-content: space-between; align-items: center;
-      border: 1px solid #ccc; padding: 2px 6px; background: #f9f9f9;
+      border: 1.25px solid #000; padding: 5px 10px; background: #f9f9f9;
       -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important;
     }
 
     /* ── Summary strip ── */
-    .summary-strip { display: flex; gap: 4px; margin-bottom: 5px; }
+    .summary-strip { display: flex; gap: 8px; margin-bottom: 10px; }
     .summary-card {
-      flex: 1; border: 1px solid #ccc; padding: 4px 7px;
+      flex: 1; border: 1.25px solid #000; padding: 8px 10px;
       -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important;
     }
-    .summary-card .s-label { font-size: 7px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px; color: #555; margin-bottom: 2px; }
-    .summary-card .s-val   { font-size: 16px; font-weight: 700; color: #000; font-family: 'Courier New', monospace; line-height: 1; }
+    .summary-card .s-label { font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px; color: #333; margin-bottom: 4px; }
+    .summary-card .s-val   { font-size: 22px; font-weight: 700; color: #000; font-family: 'Segoe UI', Arial, sans-serif; font-variant-numeric: tabular-nums; line-height: 1.1; }
     .sc-green  { border-top: 3px solid #2E7D32 !important; }
     .sc-blue   { border-top: 3px solid #4A6572 !important; }
     .sc-brown  { border-top: 3px solid #A1887F !important; }
 
     /* ── Section title ── */
     .section-title { 
-      font-size: 10px; 
+      font-size: 15px; 
       font-weight: 700; 
       text-transform: uppercase; 
-      letter-spacing: 0.8px; 
-      margin: 10px 0 6px; 
-      border-bottom: 2px solid #1A1A1A; 
+      letter-spacing: 0.6px; 
+      margin: 14px 0 6px; 
+      border-bottom: 2px solid #000000; 
       padding-bottom: 4px;
-      color: #1A1A1A;
+      color: #000000;
+      break-after: avoid;
+      page-break-after: avoid;
     }
 
     /* ── Two-column layout ── */
-    .two-col { display: flex; gap: 8px; margin-bottom: 8px; }
+    .two-col { display: flex; gap: 12px; margin-bottom: 12px; }
     .two-col .col { flex: 1; }
 
     /* ── Stat table (religion / nationality / occupation) ── */
-    .stat-table { width: 100%; border-collapse: collapse; }
-    .stat-table td { border: 1px solid #ddd; padding: 2px 4px; font-size: 8px; vertical-align: middle; line-height: 1.2; }
+    .stat-table { width: 100%; border-collapse: collapse; border: 2px solid #000000; }
+    .stat-table tr { break-inside: avoid; page-break-inside: avoid; }
+    .stat-table td { border: 1.25px solid #000000; padding: 6px 8px; font-size: 13px; vertical-align: middle; line-height: 1.4; }
     .stat-table td.name { 
-      font-weight: 500; 
-      min-width: 80px; 
-      max-width: 140px; 
+      font-weight: 600; 
+      min-width: 90px; 
+      max-width: 180px; 
       word-break: break-word; 
       overflow-wrap: anywhere;
-      line-height: 1.6;
-      padding: 10px 10px;
+      line-height: 1.4;
+      padding: 6px 8px;
+      color: #000000;
     }
     .stat-table td.num  { 
       text-align: center; 
-      font-family: 'Courier New', monospace; 
+      font-family: 'Segoe UI', Arial, sans-serif;
+      font-variant-numeric: tabular-nums;
       white-space: nowrap; 
-      width: 42px;
-      font-weight: 500;
-      color: #333;
+      width: 64px;
+      font-size: 13px;
+      font-weight: 600;
+      color: #000000;
     }
     .stat-table td.bold { font-weight: 700; }
     .stat-table td.green { 
@@ -1208,27 +1240,30 @@ export const printDemographicDashboard = ({
       font-weight: 700;
     }
     .stat-table td.bar-cell-simple { 
-      width: 120px; 
-      padding: 8px;
+      width: 130px; 
+      padding: 6px 8px;
     }
     .simple-bar { 
-      height: 10px; 
-      min-width: 1px;
+      height: 12px; 
+      min-width: 2px;
       border-radius: 2px;
       -webkit-print-color-adjust: exact !important; 
       print-color-adjust: exact !important; 
     }
 
     /* ── Age Pyramid table ── */
-    .pyramid-table { width: 100%; border-collapse: collapse; table-layout: fixed; }
-    .pyramid-table td { border: 1px solid #ddd; padding: 2px 4px; font-size: 8px; vertical-align: middle; line-height: 1.2; }
+    .pyramid-table { width: 100%; border-collapse: collapse; table-layout: fixed; border: 2px solid #000000; }
+    .pyramid-table tr { break-inside: avoid; page-break-inside: avoid; }
+    .pyramid-table td { border: 1.25px solid #000000; padding: 6px 6px; font-size: 13px; vertical-align: middle; line-height: 1.35; }
     .pyramid-table td.num { 
       text-align: center; 
-      font-family: 'Courier New', monospace; 
-      width: 36px; 
+      font-family: 'Segoe UI', Arial, sans-serif;
+      font-variant-numeric: tabular-nums;
+      width: 58px; 
       white-space: nowrap;
-      font-weight: 500;
-      color: #333;
+      font-size: 13px;
+      font-weight: 600;
+      color: #000000;
     }
     .pyramid-table td.bold { font-weight: 700; }
     .pyramid-table td.green { 
@@ -1237,33 +1272,35 @@ export const printDemographicDashboard = ({
     }
     .pyramid-table td.bar-male { 
       width: 28%; 
-      padding: 8px; 
+      padding: 6px 8px; 
     }
     .pyramid-table td.bar-female { 
       width: 28%; 
-      padding: 8px; 
+      padding: 6px 8px; 
     }
     .pyramid-table td.bar-male > div,
     .pyramid-table td.bar-female > div {
       border-radius: 2px;
     }
     .pyramid-table td.age-label-cell { 
-      font-size: 8px; 
+      font-size: 13px; 
       font-weight: 700; 
       text-align: center; 
-      width: 60px; 
+      width: 84px; 
       white-space: nowrap; 
-      color: #1A1A1A;
-      background: #FAFAFA;
+      color: #000000;
+      background: #F5F5F5 !important;
+      -webkit-print-color-adjust: exact !important;
+      print-color-adjust: exact !important;
     }
 
     /* ── Legend ── */
-    .legend { display: flex; gap: 10px; font-size: 7px; color: #555; margin-bottom: 2px; align-items: center; }
-    .legend-swatch { display: inline-block; width: 16px; height: 7px; margin-right: 3px; vertical-align: middle;
+    .legend { display: flex; gap: 14px; font-size: 11px; color: #222; margin-bottom: 4px; align-items: center; font-weight: 600; }
+    .legend-swatch { display: inline-block; width: 18px; height: 9px; margin-right: 4px; vertical-align: middle;
       -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
 
     /* ── Footer ── */
-    .doc-footer { margin-top: 5px; padding-top: 2px; border-top: 1px solid #000; display: flex; justify-content: space-between; font-size: 7px; color: #444; }
+    .doc-footer { margin-top: 10px; padding-top: 4px; border-top: 1.25px solid #000; display: flex; justify-content: space-between; font-size: 10.5px; color: #333; }
   </style>
 </head>
 <body>

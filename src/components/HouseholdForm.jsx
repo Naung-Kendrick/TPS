@@ -5,6 +5,26 @@ import { enqueue } from '../lib/retryQueue';
 import { escapeLike } from '../lib/querySanitize';
 import { getSecureItem, setSecureItem, removeSecureItem } from '../lib/secureStorage';
 import EditHouseholdModal from './EditHouseholdModal';
+import {
+  myanmarToArabicDigits,
+  arabicToMyanmarDigits,
+  normalizeDateOfBirth,
+  normalizePreviousId,
+  normalizeTaangLandId,
+  normalizeWhitespace,
+  normalizeCommaList,
+  cleanHouseNo,
+  autoCorrectDistrict,
+  autoCorrectTownship,
+  autoCorrectWardVillageGroup,
+  getWardVillageGroupTypes,
+  validateWardVillageGroup,
+  normalizeHouseholdNo,
+  formatHouseholdNo,
+  validateHouseholdNo,
+  validateTaangLandId,
+  collectHouseholdMemberIssues,
+} from '../lib/householdValidation';
 
 // ─── Custom Responsive Form Dropdown Selector ─────────────────────
 const FormCustomSelect = ({ name, value, onChange, options, placeholder, style }) => {
@@ -258,97 +278,6 @@ const MyanmarCalendar = ({ value, onChange }) => {
   );
 };
 
-// Convert Myanmar digits (၀-၉) to Arabic digits (0-9) for parsing.
-const myanmarToArabicDigits = (text) => {
-  if (!text) return text;
-  return String(text).replace(/[၀-၉]/g, ch => String('၀၁၂၃၄၅၆၇၈၉'.indexOf(ch)));
-};
-
-// Convert Arabic digits (0-9) to Myanmar digits (၀-၉).
-const arabicToMyanmarDigits = (text) => {
-  if (!text) return text;
-  return String(text).replace(/[0-9]/g, ch => '၀၁၂၃၄၅၆၇၈၉'[parseInt(ch, 10)]);
-};
-
-// Normalizes and zero-pads dates (e.g. ၃.၆.၁၉၉၇ -> ၀၃.၀၆.၁၉၉၇) in Myanmar numerals
-const normalizeDateOfBirth = (text) => {
-  if (text === null || text === undefined) return '';
-  let s = String(text).trim();
-  if (s === '') return '';
-
-  // Strip zero-width / NBSP and normalise whitespace
-  s = s.replace(/[\u200B-\u200D\uFEFF]/g, '');
-  s = s.replace(/[\u00A0\u2000-\u200A\u202F\u205F\u3000]/g, ' ');
-  s = s.replace(/\s+/g, '');
-
-  // Convert any separator (-, /, space, fullwidth period, ideographic period, Myanmar punctuation, commas) to "."
-  s = s.replace(/[-\/．。။၊,]/g, '.');
-
-  // If exactly 3 numeric parts, zero-pad day and month to 2 digits each.
-  // Also expand 2-digit years to 4-digit years (e.g., 15 -> 2015, 85 -> 1985)
-  const parts = s.split('.');
-  if (parts.length === 3 && parts.every(p => /^\d+$/.test(myanmarToArabicDigits(p)))) {
-    const [d, m, y] = parts;
-    const padArabic = (v) => {
-      const arabic = myanmarToArabicDigits(v);
-      return arabic.length === 1 ? '0' + arabic : arabic;
-    };
-    const padArabicYear = (v) => {
-      let arabic = myanmarToArabicDigits(v);
-      if (arabic.length === 2) {
-        const yr = parseInt(arabic, 10);
-        arabic = String(yr >= 30 ? 1900 + yr : 2000 + yr);
-      }
-      return arabic;
-    };
-    // Format to standard English date first, then map everything to Myanmar digits
-    const englishDob = `${padArabic(d)}.${padArabic(m)}.${padArabicYear(y)}`;
-    return arabicToMyanmarDigits(englishDob);
-  }
-
-  return arabicToMyanmarDigits(s);
-};
-
-// Validate standard date format and real-world existence
-const validateDateOfBirth = (text) => {
-  if (text === null || text === undefined) return 'မွေးသက္ကရာဇ် ဖြည့်စွက်ရန် လိုအပ်ပါသည် (Date of Birth is required, format: dd.mm.yyyy)';
-  const raw = String(text).trim();
-  if (raw === '' || raw === '-') return 'မွေးသက္ကရာဇ် ဖြည့်စွက်ရန် လိုအပ်ပါသည် (Date of Birth is required, format: dd.mm.yyyy)';
-
-  // Convert Myanmar digits to Arabic digits so that the English regex match works!
-  const s = myanmarToArabicDigits(raw);
-
-  // Must match dd.mm.yyyy exactly (after normalisation)
-  const match = s.match(/^(\d{2})\.(\d{2})\.(\d{4})$/);
-  if (!match) {
-    return `မွေးသက္ကရာဇ် "${text}" ပုံစံမမှန်ပါ။ စံပုံစံ - dd.mm.yyyy ဖြစ်ရမည် ဥပမာ - ၁၅.၀၆.၁၉၈၅ (Date of Birth "${text}" is incomplete or wrong format. Required: dd.mm.yyyy)`;
-  }
-
-  const day   = parseInt(match[1], 10);
-  const month = parseInt(match[2], 10);
-  const year  = parseInt(match[3], 10);
-  const currentYear = new Date().getFullYear();
-
-  if (month < 1 || month > 12) return `မွေးသက္ကရာဇ် "${text}" တွင် လအမှားဖြစ်နေသည် (Month must be 01-12)`;
-  if (day   < 1 || day   > 31) return `မွေးသက္ကရာဇ် "${text}" တွင် ရက်အမှားဖြစ်နေသည် (Day must be 01-31)`;
-  if (year  < 1900 || year > currentYear) {
-    return `မွေးသက္ကရာဇ် "${text}" တွင် ခုနှစ်အမှားဖြစ်နေသည် (Year must be 1900-${currentYear})`;
-  }
-
-  // Check calendar dates
-  const dt = new Date(year, month - 1, day);
-  if (dt.getFullYear() !== year || dt.getMonth() !== month - 1 || dt.getDate() !== day) {
-    const daysInMonth = new Date(year, month, 0).getDate();
-    const mmMonthNames = ['ဇန်နဝါရီ','ဖေဖော်ဝါရီ','မတ်','ဧပြီ','မေ','ဇွန်','ဇူလိုင်','သြဂုတ်','စက်တင်ဘာ','အောက်တိုဘာ','နိုဝင်ဘာ','ဒီဇင်ဘာ'];
-    const enMonthNames = ['January','February','March','April','May','June','July','August','September','October','November','December'];
-    const mmDay = String(day).replace(/[0-9]/g, ch => '၀၁၂၃၄၅၆၇၈၉'[parseInt(ch, 10)]);
-    const mmMax = String(daysInMonth).replace(/[0-9]/g, ch => '၀၁၂၃၄၅၆၇၈၉'[parseInt(ch, 10)]);
-    return `မွေးသက္ကရာဇ် "${text}" — ${mmMonthNames[month-1]}လတွင် ${mmDay} ရက်မရှိပါ၊ ထိုလတွင် ${mmMax} ရက်သာ ရှိပါသည် (${enMonthNames[month-1]} only has ${daysInMonth} days, not ${day})`;
-  }
-
-  return null;
-};
-
 const DISTRICTS = ['နမ့်ခမ်း ခရိုင်', 'နမ့်ဆန် ခရိုင်', 'မန်တုံ ခရိုင်'];
 
 const HouseholdForm = ({ user }) => {
@@ -476,166 +405,12 @@ const HouseholdForm = ({ user }) => {
     return () => clearTimeout(timer);
   }, [formData.household_no, fetchFamilyRoster]);
 
-  // Auto-correct Township: ensure space before "မြို့နယ်" suffix
-  const autoCorrectTownship = (value) => {
-    if (!value || value.trim() === '') return value;
-    const str = value.trim();
-    const match = str.match(/^(.+?)မြို့နယ်$/);
-    if (match && !str.includes(' မြို့နယ်')) {
-      return `${match[1].trim()} မြို့နယ်`;
-    }
-    return str;
-  };
-
-  // Auto-correct District: ensure space before "ခရိုင်" suffix
-  const autoCorrectDistrict = (value) => {
-    if (!value || value.trim() === '') return value;
-    const str = value.trim();
-    const match = str.match(/^(.+?)ခရိုင်$/);
-    if (match && !str.includes(' ခရိုင်')) {
-      return `${match[1].trim()} ခရိုင်`;
-    }
-    return str;
-  };
-
-  // Auto-correct Ward/Village/Group by adding space before suffix if missing
-  const autoCorrectWardVillageGroup = (value) => {
-    if (!value || value.trim() === '') return value;
-    const str = value.trim();
-    
-    // Check for missing space before "ရပ်ကွက်" (Ward)
-    const wardMatch = str.match(/^(.+?)ရပ်ကွက်$/);
-    if (wardMatch && !str.includes(' ရပ်ကွက်')) {
-      return `${wardMatch[1].trim()} ရပ်ကွက်`;
-    }
-    
-    // Check for missing space before "ရွာ" (Village)
-    const villageMatch = str.match(/^(.+?)ရွာ$/);
-    if (villageMatch && !str.includes(' ရွာ') && str !== 'ရွာ') {
-      return `${villageMatch[1].trim()} ရွာ`;
-    }
-    
-    // Check for missing space before "အုပ်စု" (Group)
-    const groupMatch = str.match(/^(.+?)အုပ်စု$/);
-    if (groupMatch && !str.includes(' အုပ်စု')) {
-      return `${groupMatch[1].trim()} အုပ်စု`;
-    }
-    
-    return str;
-  };
-
-  // Detect Ward/Village/Group types from value (handles comma-separated)
-  const getWardVillageGroupTypes = (value) => {
-    if (!value || typeof value !== 'string') return ['unknown'];
-    
-    // Split by comma and clean up each part
-    const parts = value.split(/[,၊]/).map(p => p.trim()).filter(p => p !== '');
-    if (parts.length === 0) return ['unknown'];
-    
-    // Detect type for each part
-    const types = parts.map(part => {
-      const str = part.trim();
-      if (str === '') return 'unknown';
-      
-      // Check for Ward (ရပ်ကွက်)
-      if (str.includes('ရပ်ကွက်')) return 'ward';
-      
-      // Check for Group (အုပ်စု) - MUST check BEFORE Village
-      if (str.includes('အုပ်စု')) return 'group';
-      
-      // Check for Village (ရွာ)
-      if (str.includes('ရွာ')) return 'village';
-      
-      return 'unknown';
-    });
-    
-    // Remove duplicates and 'unknown'
-    return [...new Set(types.filter(t => t !== 'unknown'))];
-  };
-
-  // Simple validation - just check if it contains one of the keywords
-  const validateWardVillageGroup = (value) => {
-    if (!value || value.trim() === '') return '';
-    const str = value.trim();
-    
-    // Just check if it contains any of the keywords
-    const types = getWardVillageGroupTypes(str);
-    if (types.length === 0 || (types.length === 1 && types[0] === 'unknown')) {
-      return `"ရပ်ကွက်", "ရွာ", သို့မဟုတ် "အုပ်စု" ပါဝင်ရမည်`;
-    }
-    
-    return ''; // Valid
-  };
-
-  // Normalize household_no for flexible DB lookup: strip spaces around hyphens
-  const normalizeHouseholdNo = (value) => {
-    if (!value) return value;
-    return value.replace(/\s*-\s*/g, '-').trim();
-  };
-
-  // Auto-format Household No: "ကောင်းတပ်-၁" → "ကောင်းတပ် - ၁"
-  const formatHouseholdNo = (value) => {
-    if (!value) return value;
-    let v = String(value).replace(/\s*-\s*/g, '-');
-    v = v.replace(/-/g, ' - ');
-    v = v.replace(/  +/g, ' ').trim();
-    return v;
-  };
-
-  // Strict validation for Household No. format
-  const validateHouseholdNoFormat = (value) => {
-    if (!value || value.trim() === '') {
-      return 'အိမ်ထောင်စုအမှတ် ဖြည့်စွက်ရန် လိုအပ်ပါသည် (Household No. is required)';
-    }
-    const str = value.trim();
-    if (str === 'UNKNOWN' || str === 'UNKNOWN-1') {
-      return 'အိမ်ထောင်စုအမှတ်သည် "UNKNOWN" မဖြစ်ရပါ (Household No. cannot be "UNKNOWN")';
-    }
-    if (/[/.,၊၊]/.test(str)) {
-      return 'အိမ်ထောင်စုအမှတ်တွင် /, ., , (သို့မဟုတ်) ၊ မသုံးရပါ။ ဟိုက်ဖင် (-) သာ သုံးရပါမည် (Separators like /, ., or , are not allowed. Use hyphen (-) only)';
-    }
-    const hhNoRegex = /^[a-zA-Z\u1000-\u109F\s]+(?:\s*[-–—]\s*)[0-9၀-၉]+$/;
-    if (!hhNoRegex.test(str)) {
-      return 'အိမ်ထောင်စုအမှတ် ပုံစံမမှန်ပါ။ ဥပမာ - ကောင်းတပ်-၁ သို့မဟုတ် ကောင်းတပ် - ၁ ဖြစ်ရမည် (Format must be like ကောင်းတပ်-၁ or ကောင်းတပ် - ၁)';
-    }
-    return '';
-  };
-
-  // Strict validation for Ta'ang Land ID No. format (between 4 and 19 digits)
-  const validateTaangLandIdFormat = (value) => {
-    if (!value || value.trim() === '') return ''; // Optional field, allowed empty
-    
-    const str = value.trim();
-    // Strip invisible characters/whitespace and extract numeric part
-    let normalized = str.replace(/[\u200B-\u200D\uFEFF\u00A0\s]/g, '').replace(/[–—]/g, '-');
-    let numericPart = '';
-    if (/^[Nn][Oo]/.test(normalized)) {
-      numericPart = normalized.replace(/^[Nn][Oo][-.,;:|\\/_=#~]*/, '');
-    } else {
-      numericPart = normalized;
-    }
-    
-    // Verify numericPart only contains Myanmar or English digits
-    if (!/^[0-9၀-၉]+$/.test(numericPart)) {
-      return "Ta'ang Land ID No. တွင် ဂဏန်းများသာ ပါဝင်ရပါမည် (Ta'ang Land ID No. must contain digits only)";
-    }
-    
-    const len = numericPart.length;
-    if (len <= 3) {
-      return "Ta'ang Land ID No. ၏ ဂဏန်းအရေအတွက်သည် ၃ လုံးထက် ပိုရပါမည် (Ta'ang Land ID must have more than 3 digits)";
-    }
-    if (len >= 20) {
-      return "Ta'ang Land ID No. ၏ ဂဏန်းအရေအတွက်သည် ၂၀ လုံးထက် နည်းရပါမည် (Ta'ang Land ID must have less than 20 digits)";
-    }
-    return '';
-  };
-
   const handleChange = useCallback((e) => {
     const { name, value } = e.target;
 
     // Validate household_no on change
     if (name === 'household_no') {
-      const err = validateHouseholdNoFormat(value);
+      const err = validateHouseholdNo(value) || '';
       setHouseholdNoError(err);
       setFormData(prev => ({ ...prev, [name]: value }));
       return;
@@ -643,7 +418,7 @@ const HouseholdForm = ({ user }) => {
 
     // Validate taang_land_id_no on change
     if (name === 'taang_land_id_no') {
-      const err = validateTaangLandIdFormat(value);
+      const err = validateTaangLandId(value) || '';
       setTaangLandIdError(err);
       setFormData(prev => ({ ...prev, [name]: value }));
       return;
@@ -652,7 +427,7 @@ const HouseholdForm = ({ user }) => {
     // Auto-correct and validate ward_village_group on change
     if (name === 'ward_village_group') {
       const corrected = autoCorrectWardVillageGroup(value);
-      const error = validateWardVillageGroup(corrected);
+      const error = corrected && corrected.trim() ? (validateWardVillageGroup(corrected) || '') : '';
       setWardVillageError(error);
       setFormData(prev => ({ ...prev, [name]: corrected }));
       return;
@@ -714,7 +489,7 @@ const HouseholdForm = ({ user }) => {
       setHouseholdNoError('အိမ်ထောင်စုအမှတ် ဖြည့်စွက်ရန် လိုအပ်ပါသည် (Household No. is required)');
       return;
     }
-    const err = validateHouseholdNoFormat(formData.household_no);
+    const err = validateHouseholdNo(formData.household_no) || '';
     setHouseholdNoError(err);
     if (!err) {
       const formatted = formatHouseholdNo(formData.household_no);
@@ -724,29 +499,57 @@ const HouseholdForm = ({ user }) => {
   }, [formData.household_no, checkHouseholdExists]);
 
   const submitForm = async (mode) => {
-    if (!formData.household_no || !formData.name) {
-      setError('ကျေးဇူးပြု၍ မရှိမဖြစ်လိုအပ်သောအချက်အလက်များကို ဖြည့်စွက်ပါ။ (Please fill required fields)');
+    if (!formData.household_no || !formData.name || !formData.gender || !formData.household_relationship || !formData.ward_village_group || !formData.township || !formData.district) {
+      setError('ကျေးဇူးပြု၍ မရှိမဖြစ်လိုအပ်သောအချက်အလက်များကို ဖြည့်စွက်ပါ။ (Please fill all required fields: Household No., Name, Date of Birth, Gender, Relationship, Ward/Village/Group, Township, District)');
       return;
     }
 
-    const hhError = validateHouseholdNoFormat(formData.household_no);
+    const normalizedWard = normalizeCommaList(normalizeWhitespace(formData.ward_village_group))
+      .split(', ')
+      .map(seg => autoCorrectWardVillageGroup(seg))
+      .filter(Boolean)
+      .join(', ');
+
+    const payload = {
+      ...formData,
+      household_no: formatHouseholdNo(normalizeWhitespace(formData.household_no)),
+      name: normalizeWhitespace(formData.name),
+      date_of_birth: normalizeDateOfBirth(formData.date_of_birth),
+      gender: normalizeWhitespace(formData.gender),
+      fathers_name: normalizeWhitespace(formData.fathers_name),
+      mothers_name: normalizeWhitespace(formData.mothers_name),
+      household_relationship: normalizeWhitespace(formData.household_relationship),
+      occupation: normalizeWhitespace(formData.occupation),
+      previous_id_no: normalizePreviousId(normalizeWhitespace(formData.previous_id_no)),
+      taang_land_id_no: normalizeTaangLandId(formData.taang_land_id_no),
+      nationality: normalizeWhitespace(formData.nationality),
+      resident_status: normalizeWhitespace(formData.resident_status),
+      religious: normalizeWhitespace(formData.religious),
+      house_no: cleanHouseNo(formData.house_no),
+      ward_village_group: normalizedWard,
+      ward_village_group_type: getWardVillageGroupTypes(normalizedWard),
+      township: autoCorrectTownship(normalizeWhitespace(formData.township)),
+      district: autoCorrectDistrict(normalizeWhitespace(formData.district)),
+      submission_date: normalizeWhitespace(formData.submission_date),
+    };
+
+    const hhError = validateHouseholdNo(payload.household_no);
     if (hhError) {
       setHouseholdNoError(hhError);
-      setError('အိမ်ထောင်စုအမှတ် ပုံစံမမှန်ပါ။ (Household No. format is incorrect)');
+      setError(hhError);
       return;
     }
 
-    const tlidError = validateTaangLandIdFormat(formData.taang_land_id_no);
+    const tlidError = validateTaangLandId(payload.taang_land_id_no);
     if (tlidError) {
       setTaangLandIdError(tlidError);
-      setError("Ta'ang Land ID No. ပုံစံမမှန်ပါ။ (Ta'ang Land ID No. format is incorrect)");
+      setError(tlidError);
       return;
     }
 
-    const normalizedDob = normalizeDateOfBirth(formData.date_of_birth);
-    const dobError = validateDateOfBirth(normalizedDob);
-    if (dobError) {
-      setError(dobError);
+    const validationIssues = collectHouseholdMemberIssues(payload);
+    if (validationIssues.length > 0) {
+      setError(validationIssues[0]);
       return;
     }
 
@@ -755,26 +558,18 @@ const HouseholdForm = ({ user }) => {
       return;
     }
 
-    if (townshipFilter && (!formData.township || !townshipFilter.includes(formData.township.trim()))) {
-      setError(`မြို့နယ်ခွင့်ပြုချက် မရှိပါ (Unauthorized township "${formData.township || '-'}" for your account)`);
+    if (townshipFilter && (!payload.township || !townshipFilter.includes(payload.township.trim()))) {
+      setError(`မြို့နယ်ခွင့်ပြုချက် မရှိပါ (Unauthorized township "${payload.township || '-'}" for your account)`);
       return;
     }
-    if (districtFilter && (!formData.district || !districtFilter.includes(formData.district.trim()))) {
-      setError(`ခရိုင်ခွင့်ပြုချက် မရှိပါ (Unauthorized district "${formData.district || '-'}" for your account)`);
+    if (districtFilter && (!payload.district || !districtFilter.includes(payload.district.trim()))) {
+      setError(`ခရိုင်ခွင့်ပြုချက် မရှိပါ (Unauthorized district "${payload.district || '-'}" for your account)`);
       return;
     }
 
     setLoading(true);
     setError(null);
     setSuccess(false);
-
-    // Add the detected types to the payload (array) and ensure standard formatted household_no
-    const payload = {
-      ...formData,
-      date_of_birth: normalizedDob,
-      household_no: formatHouseholdNo(formData.household_no),
-      ward_village_group_type: getWardVillageGroupTypes(formData.ward_village_group)
-    };
 
     try {
       let savedLocally = false;
@@ -1128,11 +923,11 @@ const HouseholdForm = ({ user }) => {
             }
           }}
           options={[
-            { value: 'ဗုဒ္ဓ', label: 'ဗုဒ္ဓ' },
+            { value: 'ဗုဒ္ဓဘာသာ', label: 'ဗုဒ္ဓဘာသာ' },
             { value: 'ခရစ်ယာန်', label: 'ခရစ်ယာန်' },
             { value: 'အစ္စလာမ်', label: 'အစ္စလာမ်' },
             { value: 'ဟိန္ဒူ', label: 'ဟိန္ဒူ' },
-            { value: 'နတ်', label: 'နတ်' },
+            { value: 'နတ်ကိုးကွယ်', label: 'နတ်ကိုးကွယ်' },
             { value: 'other', label: 'အခြား...' }
           ]}
           placeholder="Select Religion"

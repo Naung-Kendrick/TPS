@@ -48,8 +48,13 @@ const extractExcelJsCellText = (cell) => {
 const readXlsxWithExcelJs = async (arrayBuffer) => {
   const workbook = new ExcelJS.Workbook();
   await workbook.xlsx.load(arrayBuffer);
+  if (workbook.worksheets.length === 0) {
+    throw new Error('Excel file has no sheets.');
+  }
+  if (workbook.worksheets.length > 1) {
+    throw new Error(`Excel workbook must contain only 1 sheet (found ${workbook.worksheets.length} sheets). Please keep a single sheet and upload again.`);
+  }
   const worksheet = workbook.worksheets[0];
-  if (!worksheet) throw new Error('Excel file has no sheets.');
 
   const matrix = [];
   let maxCols = 0;

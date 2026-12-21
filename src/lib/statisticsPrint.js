@@ -50,6 +50,34 @@ const getAggregatedNatCount = (natCounts, normalizedNat, allNationalities) => {
   }, 0);
 };
 
+// Build Smart Card (Ta'ang Land ID No.) summary + per-nationality breakdown
+const buildSmartCardSummary = (totalStats = {}, allNationalities = []) => {
+  const totalPop = totalStats.total || 0;
+  const withId = totalStats.withId || 0;
+  const withIdMale = totalStats.withIdMale || 0;
+  const withIdFemale = totalStats.withIdFemale || 0;
+  const withoutId = Math.max(0, totalPop - withId);
+  const coveragePct = totalPop > 0 ? ((withId / totalPop) * 100).toFixed(1) : '0.0';
+
+  const byNatMap = (allNationalities || []).reduce((acc, n) => {
+    const normalized = normalizeNationalityDisplay(n);
+    if (!acc[normalized]) {
+      acc[normalized] = { label: normalized, male: 0, female: 0, withId: 0, totalPop: 0 };
+    }
+    acc[normalized].totalPop += (totalStats.natCounts?.[n] || 0);
+    acc[normalized].withId   += (totalStats.natIdCounts?.[n] || 0);
+    acc[normalized].male     += (totalStats.natIdMaleCounts?.[n] || 0);
+    acc[normalized].female   += (totalStats.natIdFemaleCounts?.[n] || 0);
+    return acc;
+  }, {});
+
+  const rows = Object.values(byNatMap)
+    .filter(item => item.withId > 0)
+    .sort((a, b) => b.withId - a.withId);
+
+  return { totalPop, withId, withIdMale, withIdFemale, withoutId, coveragePct, rows };
+};
+
 // EXCEL EXPORT
 // ─────────────────────────────────────────────────────────────────────────────
 export const exportStatisticsExcel = async ({
@@ -458,6 +486,86 @@ export const exportStatisticsExcel = async ({
     writeTable2Block(`SUMMARY TABLE (2) — NATIONALITY ${levelSuffix}`, groupLabel, wardStats);
   }
 
+  // ── Summary Table (3): Smart Card / Ta'ang Land ID by Nationality ──
+  const scSummary = buildSmartCardSummary(totalStats, allNationalities);
+  if (scSummary.withId > 0 || scSummary.rows.length > 0) {
+    const scColCount = 7;
+    worksheet.mergeCells(currentLine, 1, currentLine, scColCount);
+    const scTitleCell = worksheet.getCell(currentLine, 1);
+    scTitleCell.value = `SUMMARY TABLE (3) — SMART CARD / TA'ANG LAND ID BY NATIONALITY (Total: ${toMM(scSummary.withId)} | Coverage: ${scSummary.coveragePct}% | Without ID: ${toMM(scSummary.withoutId)})`;
+    scTitleCell.font = { name: 'Pyidaungsu', size: 11, bold: true };
+    scTitleCell.alignment = { horizontal: 'left', vertical: 'middle' };
+    worksheet.getRow(currentLine).height = 24;
+    currentLine++;
+
+    const scHeaders = [
+      'စဉ်',
+      'လူမျိုး (Nationality)',
+      'ကျား (Smart Card)',
+      'မ (Smart Card)',
+      'Smart Card ပေါင်း',
+      'စုစုပေါင်းလူဦးရေ',
+      'Coverage %',
+    ];
+    const hdrRow = worksheet.getRow(currentLine);
+    scHeaders.forEach((h, idx) => {
+      const cell = hdrRow.getCell(idx + 1);
+      cell.value = h;
+      cell.font = { name: 'Pyidaungsu', size: 10, bold: true };
+      cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFD4D4D4' } };
+      cell.alignment = { horizontal: idx === 1 ? 'left' : 'center', vertical: 'middle', wrapText: true };
+      applyBorder(cell);
+    });
+    hdrRow.height = 26;
+    currentLine++;
+
+    scSummary.rows.forEach((item, idx) => {
+      const pct = item.totalPop > 0 ? ((item.withId / item.totalPop) * 100).toFixed(1) : '0.0';
+      const row = worksheet.getRow(currentLine++);
+      const vals = [
+        { val: toMM(idx + 1), align: 'center', bold: false },
+        { val: sanitizeSpreadsheetCell(item.label), align: 'left', bold: true },
+        { val: toMM(item.male), align: 'center', bold: false },
+        { val: toMM(item.female), align: 'center', bold: false },
+        { val: toMM(item.withId), align: 'center', bold: true },
+        { val: toMM(item.totalPop), align: 'center', bold: false },
+        { val: `${pct}%`, align: 'center', bold: false },
+      ];
+      vals.forEach((c, cIdx) => {
+        const cell = row.getCell(cIdx + 1);
+        cell.value = c.val;
+        cell.font = { name: 'Pyidaungsu', size: 10, bold: c.bold };
+        if (idx % 2 === 1) {
+          cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF5F5F5' } };
+        }
+        cell.alignment = { horizontal: c.align, vertical: 'middle', wrapText: true };
+        applyBorder(cell);
+      });
+      row.height = 21;
+    });
+
+    const totRow = worksheet.getRow(currentLine++);
+    const totVals = [
+      { val: '', align: 'center' },
+      { val: 'စုစုပေါင်း (Total)', align: 'left' },
+      { val: toMM(scSummary.withIdMale), align: 'center' },
+      { val: toMM(scSummary.withIdFemale), align: 'center' },
+      { val: toMM(scSummary.withId), align: 'center' },
+      { val: toMM(scSummary.totalPop), align: 'center' },
+      { val: `${scSummary.coveragePct}%`, align: 'center' },
+    ];
+    totVals.forEach((c, cIdx) => {
+      const cell = totRow.getCell(cIdx + 1);
+      cell.value = c.val;
+      cell.font = { name: 'Pyidaungsu', size: 10, bold: true };
+      cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFE8E8E8' } };
+      cell.alignment = { horizontal: c.align, vertical: 'middle', wrapText: true };
+      applyBorder(cell);
+    });
+    totRow.height = 23;
+    currentLine += 2;
+  }
+
   // Auto-fit column widths
   worksheet.columns.forEach((column) => {
     let maxLen = 10;
@@ -790,6 +898,58 @@ export const printStatistics = ({
       `;
   }
 
+  // Append Summary Table (3): Smart Card / Ta'ang Land ID by Nationality
+  const scPrint = buildSmartCardSummary(totalStats, allNationalities);
+  if (scPrint.withId > 0 || scPrint.rows.length > 0) {
+    const scRowsHtml = scPrint.rows.map((item, idx) => {
+      const pct = item.totalPop > 0 ? ((item.withId / item.totalPop) * 100).toFixed(1) : '0.0';
+      return `
+        <tr>
+          <td class="num">${toMM(idx + 1)}</td>
+          <td class="name">${safeHtml(item.label)}</td>
+          <td class="num">${toMM(item.male)}</td>
+          <td class="num">${toMM(item.female)}</td>
+          <td class="num bold">${toMM(item.withId)}</td>
+          <td class="num">${toMM(item.totalPop)}</td>
+          <td class="num bold">${pct}%</td>
+        </tr>`;
+    }).join('');
+
+    tablesHtml += `
+      <div class="section-title">SUMMARY TABLE (3) — SMART CARD / TA'ANG LAND ID BY NATIONALITY</div>
+      <div class="sc-strip">
+        <div class="sc-item"><b>Total Smart Cards:</b> ${toMM(scPrint.withId)} (${scPrint.coveragePct}%)</div>
+        <div class="sc-item"><b>Male (ကျား):</b> ${toMM(scPrint.withIdMale)}</div>
+        <div class="sc-item"><b>Female (မ):</b> ${toMM(scPrint.withIdFemale)}</div>
+        <div class="sc-item"><b>Without Smart Card:</b> ${toMM(scPrint.withoutId)}</div>
+      </div>
+      <table>
+        <thead>
+          <tr>
+            <th style="width:50px">စဉ်</th>
+            <th>လူမျိုး (Nationality)</th>
+            <th>ကျား (Smart Card)</th>
+            <th>မ (Smart Card)</th>
+            <th>Smart Card ပေါင်း</th>
+            <th>စုစုပေါင်းလူဦးရေ</th>
+            <th>Coverage %</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${scRowsHtml}
+          <tr class="total-row">
+            <td></td>
+            <td class="name">စုစုပေါင်း (Total)</td>
+            <td class="num">${toMM(scPrint.withIdMale)}</td>
+            <td class="num">${toMM(scPrint.withIdFemale)}</td>
+            <td class="num">${toMM(scPrint.withId)}</td>
+            <td class="num">${toMM(scPrint.totalPop)}</td>
+            <td class="num">${scPrint.coveragePct}%</td>
+          </tr>
+        </tbody>
+      </table>`;
+  }
+
   const html = `<!DOCTYPE html>
 <html>
 <head>
@@ -967,6 +1127,24 @@ export const printStatistics = ({
       -webkit-print-color-adjust: exact !important; 
       print-color-adjust: exact !important; 
     }
+
+    /* ── Smart Card summary strip ── */
+    .sc-strip {
+      display: flex;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 6px 10px;
+      margin-bottom: 6px;
+      border: 1.25px solid #000000;
+      background: #F5F5F5 !important;
+      font-size: 13px;
+      font-family: 'Segoe UI', Arial, sans-serif;
+      break-after: avoid;
+      page-break-after: avoid;
+      -webkit-print-color-adjust: exact !important;
+      print-color-adjust: exact !important;
+    }
+    .sc-strip .sc-item { white-space: nowrap; color: #000000; }
 
     /* ── Doc footer ── */
     .doc-footer { margin-top: 10px; padding-top: 4px; border-top: 1px solid #000; display: flex; justify-content: space-between; font-size: 10.5px; color: #333; }

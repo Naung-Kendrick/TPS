@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { supabase, fetchAllRows } from '../lib/supabase';
 import { escapeLike } from '../lib/querySanitize';
-import { Users, User, Home, Search, BarChart2, Printer, FileSpreadsheet, Send, CheckCircle2, ChevronDown } from 'lucide-react';
+import { Users, User, Home, Search, BarChart2, Printer, FileSpreadsheet, Send, CheckCircle2, ChevronDown, CreditCard } from 'lucide-react';
 import EmptyState from './EmptyState';
 import { printStatistics, exportStatisticsExcel } from '../lib/statisticsPrint';
 
@@ -49,7 +49,7 @@ const StatCard = ({ label, value, icon: Icon, color = '#1A1A1A', textColor }) =>
 );
 
 // ─── Cache helpers ────────────────────────────────────────
-const CACHE_VERSION = 'v2';
+const CACHE_VERSION = 'v3';
 const CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutes
 
 // ─── Custom Responsive Dropdown Selector ─────────────────────
@@ -537,6 +537,31 @@ const PopulationStatistics = ({ user }) => {
     }, 0);
   };
 
+  // Smart Card (Ta'ang Land ID No.) statistics & breakdown by normalized nationality
+  const smartCardTotal = totalStats.withId || 0;
+  const smartCardMale = totalStats.withIdMale || 0;
+  const smartCardFemale = totalStats.withIdFemale || 0;
+  const withoutSmartCard = Math.max(0, totalPopulation - smartCardTotal);
+  const smartCardCoveragePct = totalPopulation > 0 ? ((smartCardTotal / totalPopulation) * 100).toFixed(1) : '0.0';
+
+  const smartCardByNatMap = allNationalities.reduce((acc, n) => {
+    const normalized = normalizeNationalityDisplay(n);
+    const idTotal = totalStats.natIdCounts?.[n] || 0;
+    const idMale = totalStats.natIdMaleCounts?.[n] || 0;
+    const idFemale = totalStats.natIdFemaleCounts?.[n] || 0;
+    if (!acc[normalized]) {
+      acc[normalized] = { label: normalized, withId: 0, male: 0, female: 0, totalPop: aggregatedNatCounts[normalized] || 0 };
+    }
+    acc[normalized].withId += idTotal;
+    acc[normalized].male += idMale;
+    acc[normalized].female += idFemale;
+    return acc;
+  }, {});
+
+  const smartCardByNationality = Object.values(smartCardByNatMap)
+    .filter(item => item.withId > 0)
+    .sort((a, b) => b.withId - a.withId);
+
   const sectionCardStyle = {
     backgroundColor: '#FFFFFF', borderRadius: '0px', border: '1px solid #E5E7EB',
     padding: '24px', marginBottom: '24px',
@@ -778,6 +803,119 @@ const PopulationStatistics = ({ user }) => {
             </div>
           )}
         </div>
+      </div>
+
+      {/* ─── Smart Card / Ta'ang Land ID Statistics ────────── */}
+      <div style={sectionCardStyle} className={sectionCardClass}>
+        <div style={sectionTitleStyle}>
+          <CreditCard size={14} color={colors.black} /> SMART CARD / TA&apos;ANG LAND ID STATISTICS
+        </div>
+
+        {/* 4 Smart Card Summary Cards */}
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 xl:gap-5 mb-6">
+          <div style={{ padding: '20px', border: `1px solid ${colors.forestGreen}`, textAlign: 'center', backgroundColor: '#FAFAFA' }}>
+            <div style={{ fontSize: '10px', color: '#737373', fontWeight: '600', marginBottom: '4px', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+              Total Smart Cards
+            </div>
+            <div style={{ fontSize: '11px', color: '#737373', marginBottom: '10px' }}>Ta&apos;ang Land ID ရှိသူစုစုပေါင်း</div>
+            <div style={{ fontSize: '30px', fontWeight: '600', color: colors.forestGreen, fontFamily: 'var(--font-mono)', lineHeight: 1.1 }}>
+              {toMyanmarNum(smartCardTotal)}
+            </div>
+            <div style={{ fontSize: '11px', color: '#1E40AF', marginTop: '6px', fontFamily: 'var(--font-mono)', fontWeight: '600' }}>
+              {smartCardCoveragePct}% coverage
+            </div>
+          </div>
+
+          <div style={{ padding: '20px', border: `1px solid ${colors.slateGray}`, textAlign: 'center' }}>
+            <div style={{ fontSize: '10px', color: '#737373', fontWeight: '600', marginBottom: '4px', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+              Male Smart Cards
+            </div>
+            <div style={{ fontSize: '11px', color: '#737373', marginBottom: '10px' }}>ကျား (Ta&apos;ang Land ID)</div>
+            <div style={{ fontSize: '30px', fontWeight: '500', color: colors.slateGray, fontFamily: 'var(--font-mono)', lineHeight: 1.1 }}>
+              {toMyanmarNum(smartCardMale)}
+            </div>
+          </div>
+
+          <div style={{ padding: '20px', border: `1px solid ${colors.mutedClay}`, textAlign: 'center' }}>
+            <div style={{ fontSize: '10px', color: '#737373', fontWeight: '600', marginBottom: '4px', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+              Female Smart Cards
+            </div>
+            <div style={{ fontSize: '11px', color: '#737373', marginBottom: '10px' }}>မ (Ta&apos;ang Land ID)</div>
+            <div style={{ fontSize: '30px', fontWeight: '500', color: colors.mutedClay, fontFamily: 'var(--font-mono)', lineHeight: 1.1 }}>
+              {toMyanmarNum(smartCardFemale)}
+            </div>
+          </div>
+
+          <div style={{ padding: '20px', border: '1px solid #E5E7EB', textAlign: 'center' }}>
+            <div style={{ fontSize: '10px', color: '#737373', fontWeight: '600', marginBottom: '4px', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+              Without Smart Card
+            </div>
+            <div style={{ fontSize: '11px', color: '#737373', marginBottom: '10px' }}>Ta&apos;ang Land ID မရှိသေးသူ</div>
+            <div style={{ fontSize: '30px', fontWeight: '500', color: colors.earthyBrown, fontFamily: 'var(--font-mono)', lineHeight: 1.1 }}>
+              {toMyanmarNum(withoutSmartCard)}
+            </div>
+          </div>
+        </div>
+
+        {/* Smart Card Holders by Nationality Table */}
+        <div style={{ fontSize: '11px', fontWeight: '600', color: '#1A1A1A', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: '12px' }}>
+          SMART CARD &amp; TA&apos;ANG LAND ID BY NATIONALITY ({smartCardByNationality.length} {smartCardByNationality.length === 1 ? 'NATIONALITY' : 'NATIONALITIES'})
+        </div>
+
+        {smartCardByNationality.length > 0 ? (
+          <div className="tps-responsive-table">
+            <table style={{ width: '100%', borderCollapse: 'collapse', border: '1px solid #E5E7EB', minWidth: '640px' }}>
+              <thead>
+                <tr style={{ backgroundColor: '#FAFAFA' }}>
+                  <th style={{ padding: '10px 8px', fontSize: '10px', fontWeight: '600', color: '#737373', borderBottom: '1px solid #E5E7EB', borderRight: '1px solid #E5E7EB', textAlign: 'center', width: '50px' }}>စဉ်</th>
+                  <th style={{ padding: '10px 10px', fontSize: '10px', fontWeight: '600', color: '#737373', borderBottom: '1px solid #E5E7EB', borderRight: '1px solid #E5E7EB', textAlign: 'left' }}>လူမျိုး (Nationality)</th>
+                  <th style={{ padding: '10px 8px', fontSize: '10px', fontWeight: '600', color: '#737373', borderBottom: '1px solid #E5E7EB', borderRight: '1px solid #E5E7EB', textAlign: 'center' }}>ကျား (Smart Card)</th>
+                  <th style={{ padding: '10px 8px', fontSize: '10px', fontWeight: '600', color: '#737373', borderBottom: '1px solid #E5E7EB', borderRight: '1px solid #E5E7EB', textAlign: 'center' }}>မ (Smart Card)</th>
+                  <th style={{ padding: '10px 8px', fontSize: '10px', fontWeight: '600', color: '#1A1A1A', borderBottom: '1px solid #E5E7EB', borderRight: '1px solid #E5E7EB', textAlign: 'center' }}>Smart Card ပေါင်း</th>
+                  <th style={{ padding: '10px 8px', fontSize: '10px', fontWeight: '600', color: '#737373', borderBottom: '1px solid #E5E7EB', borderRight: '1px solid #E5E7EB', textAlign: 'center' }}>စုစုပေါင်းလူဦးရေ</th>
+                  <th style={{ padding: '10px 10px', fontSize: '10px', fontWeight: '600', color: '#737373', borderBottom: '1px solid #E5E7EB', textAlign: 'left', width: '190px' }}>Coverage %</th>
+                </tr>
+              </thead>
+              <tbody>
+                {smartCardByNationality.map((item, idx) => {
+                  const pct = item.totalPop > 0 ? Math.min(100, (item.withId / item.totalPop) * 100) : 0;
+                  return (
+                    <tr key={item.label} style={{ backgroundColor: idx % 2 === 1 ? '#FAFAFA' : '#FFFFFF' }}>
+                      <td style={{ padding: '9px 8px', fontSize: '12px', textAlign: 'center', borderBottom: '1px solid #E5E7EB', borderRight: '1px solid #E5E7EB', fontFamily: 'var(--font-mono)', color: '#1A1A1A' }}>{toMyanmarNum(idx + 1)}</td>
+                      <td style={{ padding: '9px 10px', fontSize: '12px', fontWeight: '600', textAlign: 'left', borderBottom: '1px solid #E5E7EB', borderRight: '1px solid #E5E7EB', color: '#1A1A1A' }}>{item.label}</td>
+                      <td style={{ padding: '9px 8px', fontSize: '12px', textAlign: 'center', borderBottom: '1px solid #E5E7EB', borderRight: '1px solid #E5E7EB', fontFamily: 'var(--font-mono)', color: '#1A1A1A' }}>{toMyanmarNum(item.male)}</td>
+                      <td style={{ padding: '9px 8px', fontSize: '12px', textAlign: 'center', borderBottom: '1px solid #E5E7EB', borderRight: '1px solid #E5E7EB', fontFamily: 'var(--font-mono)', color: '#1A1A1A' }}>{toMyanmarNum(item.female)}</td>
+                      <td style={{ padding: '9px 8px', fontSize: '12px', fontWeight: '700', textAlign: 'center', borderBottom: '1px solid #E5E7EB', borderRight: '1px solid #E5E7EB', fontFamily: 'var(--font-mono)', color: colors.forestGreen }}>{toMyanmarNum(item.withId)}</td>
+                      <td style={{ padding: '9px 8px', fontSize: '12px', textAlign: 'center', borderBottom: '1px solid #E5E7EB', borderRight: '1px solid #E5E7EB', fontFamily: 'var(--font-mono)', color: '#525252' }}>{toMyanmarNum(item.totalPop)}</td>
+                      <td style={{ padding: '9px 10px', fontSize: '11px', borderBottom: '1px solid #E5E7EB' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                          <div style={{ flex: 1, height: '6px', backgroundColor: '#E5E7EB', overflow: 'hidden' }}>
+                            <div style={{ width: `${pct.toFixed(1)}%`, height: '100%', backgroundColor: colors.forestGreen }} />
+                          </div>
+                          <span style={{ fontFamily: 'var(--font-mono)', fontWeight: '600', color: '#1A1A1A', minWidth: '42px', textAlign: 'right' }}>
+                            {pct.toFixed(1)}%
+                          </span>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+                <tr style={{ backgroundColor: '#FAFAFA', fontWeight: '700' }}>
+                  <td colSpan={2} style={{ padding: '10px', fontSize: '12px', fontWeight: '700', textAlign: 'left', borderTop: '2px solid #1A1A1A', borderRight: '1px solid #E5E7EB', color: '#1A1A1A' }}>စုစုပေါင်း (Total)</td>
+                  <td style={{ padding: '10px 8px', fontSize: '12px', fontWeight: '700', textAlign: 'center', borderTop: '2px solid #1A1A1A', borderRight: '1px solid #E5E7EB', fontFamily: 'var(--font-mono)', color: '#1A1A1A' }}>{toMyanmarNum(smartCardMale)}</td>
+                  <td style={{ padding: '10px 8px', fontSize: '12px', fontWeight: '700', textAlign: 'center', borderTop: '2px solid #1A1A1A', borderRight: '1px solid #E5E7EB', fontFamily: 'var(--font-mono)', color: '#1A1A1A' }}>{toMyanmarNum(smartCardFemale)}</td>
+                  <td style={{ padding: '10px 8px', fontSize: '12px', fontWeight: '700', textAlign: 'center', borderTop: '2px solid #1A1A1A', borderRight: '1px solid #E5E7EB', fontFamily: 'var(--font-mono)', color: colors.forestGreen }}>{toMyanmarNum(smartCardTotal)}</td>
+                  <td style={{ padding: '10px 8px', fontSize: '12px', fontWeight: '700', textAlign: 'center', borderTop: '2px solid #1A1A1A', borderRight: '1px solid #E5E7EB', fontFamily: 'var(--font-mono)', color: '#1A1A1A' }}>{toMyanmarNum(totalPopulation)}</td>
+                  <td style={{ padding: '10px', fontSize: '11px', fontWeight: '700', textAlign: 'right', borderTop: '2px solid #1A1A1A', fontFamily: 'var(--font-mono)', color: '#1A1A1A' }}>{smartCardCoveragePct}%</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <div style={{ padding: '16px', border: '1px solid #E5E7EB', backgroundColor: '#FAFAFA', fontSize: '12px', color: '#737373' }}>
+            No Smart Card / Ta&apos;ang Land ID holders found for the selected filter.
+          </div>
+        )}
       </div>
 
       {/* ─── Comprehensive Summary Tables ─────────────────────── */}

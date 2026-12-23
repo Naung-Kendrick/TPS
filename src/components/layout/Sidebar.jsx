@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { UserPlus, LineChart, PieChart, Upload, ScanLine, MoreHorizontal, LogOut, CircleUserRound, UserCheck, Database } from 'lucide-react';
+import { UserPlus, LineChart, PieChart, Map as MapIcon, Upload, ScanLine, MoreHorizontal, LogOut, CircleUserRound, UserCheck, Database } from 'lucide-react';
 import logo from '../../assets/fonts/IDTL_logo.png';
 import { getProfileType, canUploadData } from '../../lib/roleHelper';
 
@@ -51,6 +51,7 @@ const Sidebar = ({ user, onLogout }) => {
     { id: 'scanner', path: '/scanner', label: 'ID Card Scanner', icon: ScanLine },
     { id: 'statistics', path: '/statistics', label: 'Population Statistics', icon: LineChart },
     { id: 'demographics', path: '/demographics', label: 'Demographic Dashboard', icon: PieChart },
+    { id: 'map', path: '/map', label: 'Population Map', icon: MapIcon },
     { id: 'registration', path: '/registration', label: 'Household Registration', icon: UserPlus },
     { id: 'central-database', path: '/central-database', label: 'Central Database', icon: Database },
   ];

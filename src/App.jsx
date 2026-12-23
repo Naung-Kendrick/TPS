@@ -13,6 +13,7 @@ const Verification = lazy(() => import('./components/Verification'))
 const Reports = lazy(() => import('./components/Reports'))
 const PopulationStatistics = lazy(() => import('./components/PopulationStatistics'))
 const DemographicDashboard = lazy(() => import('./components/DemographicDashboard'))
+const PopulationMap = lazy(() => import('./components/PopulationMap'))
 const HouseholdForm = lazy(() => import('./components/HouseholdForm'))
 const IDCardScanner = lazy(() => import('./components/IDCardScanner'))
 const Login = lazy(() => import('./components/Login'))
@@ -289,6 +290,7 @@ function App() {
         } />
         <Route path="statistics" element={<Suspense fallback={<PageFallback />}><PopulationStatistics user={user} /></Suspense>} />
         <Route path="demographics" element={<Suspense fallback={<PageFallback />}><DemographicDashboard user={user} /></Suspense>} />
+        <Route path="map" element={<Suspense fallback={<PageFallback />}><PopulationMap user={user} /></Suspense>} />
         <Route path="registration" element={
           (user?.access_level === 'viewer' || user?.access_level === 'sub_township')
             ? <Navigate to="/verification" replace />

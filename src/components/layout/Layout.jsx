@@ -11,6 +11,7 @@ const PAGE_ORDER = [
   '/scanner',
   '/statistics',
   '/demographics',
+  '/map',
   '/registration',
   '/central-database',
 ];

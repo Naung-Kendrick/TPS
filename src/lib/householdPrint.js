@@ -489,9 +489,14 @@ export const exportAllExcel = async (data, activeFilters) => {
   const prefix = fileParts.length ? fileParts.join('_') : 'TPS_FullExport';
   const filename = `${prefix}_${today}.xlsx`;
 
-  // Sort by household_no (natural sort order) and household_relationship priority
+  // Sort by location + household_no (natural sort order) and household_relationship priority
   const relationshipOrder = { 'ဦးစီး': 1, 'ဇနီး': 2, 'ခင်ပွန်း': 2, 'သား': 3, 'သမီး': 3 };
   const sortedData = [...data].sort((a, b) => {
+    const locA = `${a.district || ''}\u0001${a.township || ''}\u0001${a.ward_village_group || ''}`;
+    const locB = `${b.district || ''}\u0001${b.township || ''}\u0001${b.ward_village_group || ''}`;
+    if (locA !== locB) {
+      return locA.localeCompare(locB, undefined, { numeric: true, sensitivity: 'base' });
+    }
     const hhA = String(a.household_no || '');
     const hhB = String(b.household_no || '');
     if (hhA !== hhB) {
@@ -555,8 +560,9 @@ export const exportAllExcel = async (data, activeFilters) => {
     const rowIdx = 2 + i;
     const row = worksheet.getRow(rowIdx);
 
-    if (m.household_no !== currentHh) {
-      currentHh = m.household_no;
+    const hhKey = `${m.district || ''}\u0001${m.township || ''}\u0001${m.ward_village_group || ''}\u0001${m.household_no || ''}`;
+    if (hhKey !== currentHh) {
+      currentHh = hhKey;
       hhCount++;
     }
     const isEvenHh = hhCount % 2 === 0;

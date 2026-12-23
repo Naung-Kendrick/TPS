@@ -3,6 +3,7 @@ import { supabase, fetchAllRows } from '../lib/supabase';
 import { escapeLike } from '../lib/querySanitize';
 import { Users, MapPin, Globe, Briefcase, Search, Printer, Send, CheckCircle2, ChevronDown } from 'lucide-react';
 import { printDemographicDashboard } from '../lib/statisticsPrint';
+import { groupOccupationsByCategory } from '../lib/occupationCategories';
 import EmptyState from './EmptyState';
 
 // Normalize mixed nationalities for display (e.g., 'ဗမာ+ရှမ်း' → 'ဗမာ')
@@ -15,7 +16,7 @@ const normalizeNationalityDisplay = (nationality) => {
 };
 
 // ─── Circle Stat Chart (premium multi-segment circular donut chart) ───
-const CircleStatChart = ({ data, colorsPalette = [] }) => {
+const CircleStatChart = ({ data, colorsPalette = [], showHoverDetails = false }) => {
   const [hoveredItem, setHoveredItem] = useState(null);
 
   if (!data || data.length === 0) return (
@@ -44,171 +45,242 @@ const CircleStatChart = ({ data, colorsPalette = [] }) => {
   });
 
   return (
-    <div className="flex flex-col sm:flex-row items-start gap-6 xl:gap-8" style={{ width: '100%' }}>
-      {/* Donut Container */}
-      <div style={{ position: 'relative', width: '136px', height: '136px', flexShrink: 0 }}>
-        <svg width="136" height="136" viewBox="0 0 120 120" style={{ transform: 'rotate(-90deg)' }}>
-          {/* Base empty/track ring */}
-          <circle cx="60" cy="60" r={r} fill="none" stroke="#F3F4F6" strokeWidth={strokeWidth} />
-          {/* Segment rings */}
-          {processedData.map((item) => {
-            const isHovered = hoveredItem?.label === item.label;
-            const dashArray = `${(item.pct / 100) * circ} ${circ - (item.pct / 100) * circ}`;
-            const dashOffset = -((item.startPct / 100) * circ);
-            return (
-              <circle
-                key={item.label}
-                cx="60"
-                cy="60"
-                r={r}
-                fill="none"
-                stroke={item.color}
-                strokeWidth={isHovered ? strokeWidth + 3 : strokeWidth}
-                strokeDasharray={dashArray}
-                strokeDashoffset={dashOffset}
-                strokeLinecap="butt"
-                style={{
-                  cursor: 'pointer',
-                  transition: 'stroke-width 0.2s cubic-bezier(0.23, 1, 0.32, 1), opacity 0.2s ease-out',
-                  opacity: hoveredItem && !isHovered ? 0.45 : 1
-                }}
-                onMouseEnter={() => setHoveredItem(item)}
-                onMouseLeave={() => setHoveredItem(null)}
-              />
-            );
-          })}
-        </svg>
-        {/* Center display for Total or Hovered Category */}
-        <div style={{
-          position: 'absolute',
-          inset: 0,
-          display: 'flex',
-          flexDirection: 'column',
-          alignItems: 'center',
-          justifyContent: 'center',
-          textAlign: 'center',
-          pointerEvents: 'none',
-          padding: '10px'
-        }}>
-          {hoveredItem ? (
-            <>
-              <span style={{
-                fontSize: '9px',
-                fontWeight: '700',
-                color: hoveredItem.color,
-                textTransform: 'uppercase',
-                letterSpacing: '0.05em',
-                lineHeight: 1.2,
-                whiteSpace: 'nowrap',
-                overflow: 'hidden',
-                textOverflow: 'ellipsis',
-                maxWidth: '90px'
-              }} title={hoveredItem.label}>
-                {hoveredItem.label}
-              </span>
-              <span style={{
-                fontSize: '15px',
-                fontWeight: '700',
-                color: '#1A1A1A',
-                fontFamily: 'var(--font-mono)',
-                marginTop: '1px',
-                lineHeight: 1
-              }}>
-                {hoveredItem.pct.toFixed(1)}%
-              </span>
-              <span style={{
-                fontSize: '9px',
-                color: '#737373',
-                fontFamily: 'var(--font-mono)',
-                marginTop: '2px',
-                lineHeight: 1
-              }}>
-                {hoveredItem.count.toLocaleString()}
-              </span>
-            </>
-          ) : (
-            <>
-              <span style={{ fontSize: '9px', fontWeight: '600', color: '#737373', textTransform: 'uppercase', letterSpacing: '0.05em', lineHeight: 1.2 }}>
-                TOTAL
-              </span>
-              <span style={{ fontSize: '15px', fontWeight: '700', color: '#1A1A1A', fontFamily: 'var(--font-mono)', marginTop: '2px', lineHeight: 1 }}>
-                {total.toLocaleString()}
-              </span>
-            </>
-          )}
+    <div style={{ width: '100%' }}>
+      <div className="flex flex-col sm:flex-row items-start gap-6 xl:gap-8" style={{ width: '100%' }}>
+        {/* Donut Container */}
+        <div style={{ position: 'relative', width: '136px', height: '136px', flexShrink: 0 }}>
+          <svg width="136" height="136" viewBox="0 0 120 120" style={{ transform: 'rotate(-90deg)' }}>
+            {/* Base empty/track ring */}
+            <circle cx="60" cy="60" r={r} fill="none" stroke="#F3F4F6" strokeWidth={strokeWidth} />
+            {/* Segment rings */}
+            {processedData.map((item) => {
+              const isHovered = hoveredItem?.label === item.label;
+              const dashArray = `${(item.pct / 100) * circ} ${circ - (item.pct / 100) * circ}`;
+              const dashOffset = -((item.startPct / 100) * circ);
+              return (
+                <circle
+                  key={item.label}
+                  cx="60"
+                  cy="60"
+                  r={r}
+                  fill="none"
+                  stroke={item.color}
+                  strokeWidth={isHovered ? strokeWidth + 3 : strokeWidth}
+                  strokeDasharray={dashArray}
+                  strokeDashoffset={dashOffset}
+                  strokeLinecap="butt"
+                  style={{
+                    cursor: 'pointer',
+                    transition: 'stroke-width 0.2s cubic-bezier(0.23, 1, 0.32, 1), opacity 0.2s ease-out',
+                    opacity: hoveredItem && !isHovered ? 0.45 : 1
+                  }}
+                  onMouseEnter={() => setHoveredItem(item)}
+                  onMouseLeave={() => setHoveredItem(null)}
+                />
+              );
+            })}
+          </svg>
+          {/* Center display for Total or Hovered Category */}
+          <div style={{
+            position: 'absolute',
+            inset: 0,
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+            justifyContent: 'center',
+            textAlign: 'center',
+            pointerEvents: 'none',
+            padding: '10px'
+          }}>
+            {hoveredItem ? (
+              <>
+                <span style={{
+                  fontSize: '9px',
+                  fontWeight: '700',
+                  color: hoveredItem.color,
+                  textTransform: 'uppercase',
+                  letterSpacing: '0.05em',
+                  lineHeight: 1.2,
+                  whiteSpace: 'nowrap',
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                  maxWidth: '90px'
+                }} title={hoveredItem.label}>
+                  {hoveredItem.label}
+                </span>
+                <span style={{
+                  fontSize: '15px',
+                  fontWeight: '700',
+                  color: '#1A1A1A',
+                  fontFamily: 'var(--font-mono)',
+                  marginTop: '1px',
+                  lineHeight: 1
+                }}>
+                  {hoveredItem.pct.toFixed(1)}%
+                </span>
+                <span style={{
+                  fontSize: '9px',
+                  color: '#737373',
+                  fontFamily: 'var(--font-mono)',
+                  marginTop: '2px',
+                  lineHeight: 1
+                }}>
+                  {hoveredItem.count.toLocaleString()}
+                </span>
+              </>
+            ) : (
+              <>
+                <span style={{ fontSize: '9px', fontWeight: '600', color: '#737373', textTransform: 'uppercase', letterSpacing: '0.05em', lineHeight: 1.2 }}>
+                  TOTAL
+                </span>
+                <span style={{ fontSize: '15px', fontWeight: '700', color: '#1A1A1A', fontFamily: 'var(--font-mono)', marginTop: '2px', lineHeight: 1 }}>
+                  {total.toLocaleString()}
+                </span>
+              </>
+            )}
+          </div>
         </div>
-      </div>
 
-      {/* Systematic Legend List */}
-      <div style={{ flex: 1, width: '100%' }}>
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-1 xl:grid-cols-2 gap-x-6 gap-y-2">
-          {processedData.map((item) => {
-            const isHovered = hoveredItem?.label === item.label;
-            return (
-              <div
-                key={item.label}
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  padding: '6px 8px',
-                  borderBottom: '1px solid #F3F4F6',
-                  cursor: 'pointer',
-                  backgroundColor: isHovered ? '#F9FAFB' : 'transparent',
-                  transition: 'background-color 0.15s ease-out, opacity 0.15s ease-out',
-                  opacity: hoveredItem && !isHovered ? 0.5 : 1
-                }}
-                onMouseEnter={() => setHoveredItem(item)}
-                onMouseLeave={() => setHoveredItem(null)}
-              >
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0, flex: 1 }}>
-                  {/* Color Dot */}
-                  <div
-                    style={{
-                      width: '8px',
-                      height: '8px',
-                      backgroundColor: item.color,
-                      flexShrink: 0,
-                    }}
-                  />
-                  {/* Category Label */}
-                  <span
-                    style={{
-                      fontSize: '11px',
-                      fontWeight: isHovered ? '700' : '600',
-                      color: '#1A1A1A',
-                      textTransform: 'uppercase',
-                      letterSpacing: '0.02em',
-                      whiteSpace: 'nowrap',
-                      overflow: 'hidden',
-                      textOverflow: 'ellipsis',
-                    }}
-                    title={item.label}
-                  >
-                    {item.label || '—'}
-                  </span>
-                </div>
-
-                {/* Counts & Percentages */}
+        {/* Systematic Legend List */}
+        <div style={{ flex: 1, width: '100%' }}>
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-1 xl:grid-cols-2 gap-x-6 gap-y-2">
+            {processedData.map((item) => {
+              const isHovered = hoveredItem?.label === item.label;
+              return (
                 <div
+                  key={item.label}
                   style={{
                     display: 'flex',
-                    alignItems: 'baseline',
-                    gap: '6px',
-                    fontFamily: 'var(--font-mono)',
-                    fontSize: '11px',
-                    flexShrink: 0,
-                    marginLeft: '12px'
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    padding: '6px 8px',
+                    borderBottom: '1px solid #F3F4F6',
+                    cursor: 'pointer',
+                    backgroundColor: isHovered ? '#F9FAFB' : 'transparent',
+                    transition: 'background-color 0.15s ease-out, opacity 0.15s ease-out',
+                    opacity: hoveredItem && !isHovered ? 0.5 : 1
                   }}
+                  onMouseEnter={() => setHoveredItem(item)}
+                  onMouseLeave={() => setHoveredItem(null)}
                 >
-                  <span style={{ fontWeight: '700', color: '#1A1A1A' }}>{item.count.toLocaleString()}</span>
-                  <span style={{ color: '#9CA3AF', fontSize: '10px' }}>({item.pct.toFixed(1)}%)</span>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0, flex: 1 }}>
+                    {/* Color Dot */}
+                    <div
+                      style={{
+                        width: '8px',
+                        height: '8px',
+                        backgroundColor: item.color,
+                        flexShrink: 0,
+                      }}
+                    />
+                    {/* Category Label */}
+                    <span
+                      style={{
+                        fontSize: '11px',
+                        fontWeight: isHovered ? '700' : '600',
+                        color: '#1A1A1A',
+                        textTransform: 'uppercase',
+                        letterSpacing: '0.02em',
+                        whiteSpace: 'nowrap',
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                      }}
+                      title={item.label}
+                    >
+                      {item.label || '—'}
+                    </span>
+                  </div>
+
+                  {/* Counts & Percentages */}
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'baseline',
+                      gap: '6px',
+                      fontFamily: 'var(--font-mono)',
+                      fontSize: '11px',
+                      flexShrink: 0,
+                      marginLeft: '12px'
+                    }}
+                  >
+                    <span style={{ fontWeight: '700', color: '#1A1A1A' }}>{item.count.toLocaleString()}</span>
+                    <span style={{ color: '#9CA3AF', fontSize: '10px' }}>({item.pct.toFixed(1)}%)</span>
+                  </div>
                 </div>
-              </div>
-            );
-          })}
+              );
+            })}
+          </div>
         </div>
       </div>
+
+      {showHoverDetails && (
+        <div
+          style={{
+            marginTop: '14px',
+            padding: '8px 12px',
+            backgroundColor: '#FAFAFA',
+            border: '1px solid #F3F4F6',
+            minHeight: '36px',
+            display: 'flex',
+            alignItems: 'center',
+            flexWrap: 'wrap',
+            gap: '6px 10px',
+            fontSize: '11px',
+            color: '#525252',
+          }}
+        >
+          {hoveredItem?.details?.length > 0 ? (
+            <>
+              <span
+                style={{
+                  fontWeight: '700',
+                  color: hoveredItem.color,
+                  fontSize: '10px',
+                  textTransform: 'uppercase',
+                  letterSpacing: '0.03em',
+                  marginRight: '4px',
+                }}
+                title={hoveredItem.label}
+              >
+                {hoveredItem.label} ({hoveredItem.details.length}):
+              </span>
+              {hoveredItem.details.slice(0, 5).map((sub) => (
+                <span
+                  key={sub.label}
+                  title={`${sub.label}: ${sub.count.toLocaleString()}`}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '4px',
+                    padding: '2px 7px',
+                    backgroundColor: '#FFFFFF',
+                    border: '1px solid #E5E7EB',
+                    fontSize: '11px',
+                    color: '#1A1A1A',
+                    maxWidth: '220px',
+                  }}
+                >
+                  <span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                    {sub.label}
+                  </span>
+                  <span style={{ fontFamily: 'var(--font-mono)', fontSize: '10px', color: '#737373', flexShrink: 0 }}>
+                    {sub.count.toLocaleString()}
+                  </span>
+                </span>
+              ))}
+              {hoveredItem.details.length > 5 && (
+                <span style={{ fontSize: '10px', color: '#9CA3AF', fontFamily: 'var(--font-mono)' }}>
+                  +{hoveredItem.details.length - 5} more
+                </span>
+              )}
+            </>
+          ) : (
+            <span style={{ fontSize: '10px', color: '#9CA3AF', letterSpacing: '0.02em' }}>
+              Hover a category to view top raw occupations
+            </span>
+          )}
+        </div>
+      )}
     </div>
   );
 };
@@ -216,8 +288,8 @@ const CircleStatChart = ({ data, colorsPalette = [] }) => {
 // ─── Gender Split Bar ───────────────────────────────────────
 const GenderSplit = ({ male, female }) => {
   const total = male + female || 1;
-  const mPct  = (male   / total * 100).toFixed(1);
-  const fPct  = (female / total * 100).toFixed(1);
+  const mPct = (male / total * 100).toFixed(1);
+  const fPct = (female / total * 100).toFixed(1);
   return (
     <div>
       <div style={{ display: 'flex', height: '28px', overflow: 'hidden', marginBottom: '16px', gap: '2px' }}>
@@ -290,135 +362,554 @@ const IDCardCoverage = ({ withId, total }) => {
   );
 };
 
-// ─── Age Pyramid ───────────────────────────────────────────
-const AGE_GROUPS = [
-  { key: '0_4',   mKey: 'ag0_4m',   fKey: 'ag0_4f',   label: '၀–၄',   labelEn: '0–4',   color: '#5C8A6B' },
-  { key: '5_13',  mKey: 'ag5_13m',  fKey: 'ag5_13f',  label: '၅–၁၃',  labelEn: '5–13',  color: '#4A7C8E' },
-  { key: '14_17', mKey: 'ag14_17m', fKey: 'ag14_17f', label: '၁၄–၁၇', labelEn: '14–17', color: '#6B7FA8' },
-  { key: '18_25', mKey: 'ag18_25m', fKey: 'ag18_25f', label: '၁၈–၂၅', labelEn: '18–25', color: '#8E6B9E' },
-  { key: '26_59', mKey: 'ag26_59m', fKey: 'ag26_59f', label: '၂၆–၅၉', labelEn: '26–59', color: '#2E7D32' },
-  { key: '60p',   mKey: 'ag60pm',   fKey: 'ag60pf',   label: '၆၀+',   labelEn: '60+',   color: '#8D6E63' },
+// ─── Age Pyramid & Demographic Insights ────────────────────
+const toMyanmarDigits = (str) => String(str).replace(/[0-9]/g, (d) => '၀၁၂၃၄၅၆၇၈၉'[Number(d)]);
+
+const AGE_GROUPS_8 = [
+  { key: '0_4', mKey: 'ag0_4m', fKey: 'ag0_4f', label: '၀–၄', labelEn: '0–4', stage: 'မူကြို / Pre-school', span: 5 },
+  { key: '5_13', mKey: 'ag5_13m', fKey: 'ag5_13f', label: '၅–၁၃', labelEn: '5–13', stage: 'ကျောင်းနေ / School-age', span: 9 },
+  { key: '14_17', mKey: 'ag14_17m', fKey: 'ag14_17f', label: '၁၄–၁၇', labelEn: '14–17', stage: 'ဆယ်ကျော်သက် / Youth', span: 4 },
+  { key: '18_25', mKey: 'ag18_25m', fKey: 'ag18_25f', label: '၁၈–၂၅', labelEn: '18–25', stage: 'လူငယ် / Young Adult', span: 8 },
+  { key: '26_44', mKey: 'ag26_44m', fKey: 'ag26_44f', label: '၂၆–၄၄', labelEn: '26–44', stage: 'အဓိကလုပ်သား / Prime Working', span: 19 },
+  { key: '45_59', mKey: 'ag45_59m', fKey: 'ag45_59f', label: '၄၅–၅၉', labelEn: '45–59', stage: 'သက်လတ်ပိုင်း / Mid-Career', span: 15 },
+  { key: '60_74', mKey: 'ag60_74m', fKey: 'ag60_74f', label: '၆၀–၇၄', labelEn: '60–74', stage: 'သက်ကြီး / Senior', span: 15 },
+  { key: '75p', mKey: 'ag75pm', fKey: 'ag75pf', label: '၇၅+', labelEn: '75+', stage: 'သက်ကြီးရွယ်အို / Elderly', span: null },
 ];
 
-const AgePyramid = ({ stats }) => {
-  const [hoveredRow, setHoveredRow] = useState(null);
-  const total = stats.total || 1;
-  const rows = AGE_GROUPS.map(g => ({
-    ...g,
-    m: stats[g.mKey] || 0,
-    f: stats[g.fKey] || 0,
-    t: (stats[g.mKey] || 0) + (stats[g.fKey] || 0),
-  }));
-  const maxSide = Math.max(...rows.map(r => Math.max(r.m, r.f)), 1);
+const AGE_GROUPS_6 = [
+  { key: '0_4', mKey: 'ag0_4m', fKey: 'ag0_4f', label: '၀–၄', labelEn: '0–4', stage: 'မူကြို / Pre-school', span: 5 },
+  { key: '5_13', mKey: 'ag5_13m', fKey: 'ag5_13f', label: '၅–၁၃', labelEn: '5–13', stage: 'ကျောင်းနေ / School-age', span: 9 },
+  { key: '14_17', mKey: 'ag14_17m', fKey: 'ag14_17f', label: '၁၄–၁၇', labelEn: '14–17', stage: 'ဆယ်ကျော်သက် / Youth', span: 4 },
+  { key: '18_25', mKey: 'ag18_25m', fKey: 'ag18_25f', label: '၁၈–၂၅', labelEn: '18–25', stage: 'လူငယ် / Young Adult', span: 8 },
+  { key: '26_59', mKey: 'ag26_59m', fKey: 'ag26_59f', label: '၂၆–၅၉', labelEn: '26–59', stage: 'လုပ်သားအရွယ် / Working Age', span: 34 },
+  { key: '60p', mKey: 'ag60pm', fKey: 'ag60pf', label: '၆၀+', labelEn: '60+', stage: 'သက်ကြီး / Senior', span: null },
+];
 
-  const anyHovered = hoveredRow !== null;
+const SegmentedToggle = ({ options, value, onChange, ariaLabel }) => (
+  <div style={{ display: 'inline-flex', border: '1px solid #E5E7EB' }} role="group" aria-label={ariaLabel}>
+    {options.map(({ key, label }) => {
+      const active = value === key;
+      return (
+        <button
+          key={key}
+          type="button"
+          onClick={() => onChange(key)}
+          style={{
+            padding: '3px 9px',
+            fontSize: '10px',
+            fontWeight: '600',
+            textTransform: 'uppercase',
+            letterSpacing: '0.04em',
+            cursor: 'pointer',
+            border: 'none',
+            backgroundColor: active ? '#1A1A1A' : '#FFFFFF',
+            color: active ? '#FFFFFF' : '#737373',
+            whiteSpace: 'nowrap',
+            transition: 'background-color 120ms, color 120ms',
+          }}
+        >
+          {label}
+        </button>
+      );
+    })}
+  </div>
+);
+
+const AgePyramid = ({ stats }) => {
+  const [bandMode, setBandMode] = useState('functional'); // 'functional' | '5yr'
+  const [scaleMode, setScaleMode] = useState('count');     // 'count' | 'pct'
+  const [displayMode, setDisplayMode] = useState('chart'); // 'chart' | 'table'
+  const [showIdOverlay, setShowIdOverlay] = useState(false);
+  const [hoveredKey, setHoveredKey] = useState(null);
+
+  const hasExtendedBands = Boolean(stats.ageIdCounts && stats.ag26_44m !== undefined);
+  const has5Yr = Array.isArray(stats.pyramid5yr) && stats.pyramid5yr.length > 0;
+  const total = stats.total || 0;
+  const safeTotal = total || 1;
+  const maleTotal = stats.male || 0;
+  const femaleTotal = stats.female || 0;
+  const households = stats.households || 0;
+  const unknownAge = stats.unknownAge || 0;
+
+  // KPI calculations (derived from existing totalStats)
+  const youth0_17 =
+    (stats.ag0_4m || 0) + (stats.ag0_4f || 0) +
+    (stats.ag5_13m || 0) + (stats.ag5_13f || 0) +
+    (stats.ag14_17m || 0) + (stats.ag14_17f || 0);
+  const working18_59 = hasExtendedBands
+    ? (stats.ag18_25m || 0) + (stats.ag18_25f || 0) +
+    (stats.ag26_44m || 0) + (stats.ag26_44f || 0) +
+    (stats.ag45_59m || 0) + (stats.ag45_59f || 0)
+    : (stats.ag18_25m || 0) + (stats.ag18_25f || 0) +
+    (stats.ag26_59m || 0) + (stats.ag26_59f || 0);
+  const old60p = hasExtendedBands
+    ? (stats.ag60_74m || 0) + (stats.ag60_74f || 0) +
+    (stats.ag75pm || 0) + (stats.ag75pf || 0)
+    : (stats.ag60pm || 0) + (stats.ag60pf || 0);
+  const adult18p = working18_59 + old60p;
+  const depRatio = working18_59 > 0 ? (((youth0_17 + old60p) / working18_59) * 100).toFixed(1) : '—';
+  const adultPct = total > 0 ? ((adult18p / total) * 100).toFixed(1) : '0.0';
+  const sexRatio = femaleTotal > 0 ? ((maleTotal / femaleTotal) * 100).toFixed(1) : '—';
+  const avgHhSize = households > 0 ? (total / households).toFixed(2) : '—';
+
+  // Active row set
+  const rows = bandMode === '5yr' && has5Yr
+    ? stats.pyramid5yr.map((b) => {
+      const m = b.m || 0;
+      const f = b.f || 0;
+      const idM = b.idM || 0;
+      const idF = b.idF || 0;
+      const t = m + f;
+      return {
+        key: b.label,
+        label: toMyanmarDigits(b.label),
+        labelEn: b.label,
+        stage: b.label === '75+' ? '၇၅ နှစ်နှင့်အထက်' : `${b.label} yrs`,
+        span: b.label === '75+' ? null : 5,
+        m, f, t,
+        idM, idF,
+        hasIdData: true,
+      };
+    })
+    : (hasExtendedBands ? AGE_GROUPS_8 : AGE_GROUPS_6).map((g) => {
+      const m = stats[g.mKey] || 0;
+      const f = stats[g.fKey] || 0;
+      const idBand = stats.ageIdCounts?.[g.key] || null;
+      return {
+        key: g.key,
+        label: g.label,
+        labelEn: g.labelEn,
+        stage: g.stage,
+        span: g.span,
+        m, f, t: m + f,
+        idM: idBand?.m || 0,
+        idF: idBand?.f || 0,
+        hasIdData: Boolean(idBand),
+      };
+    });
+
+  const canShowId = rows.length > 0 && rows.every((r) => r.hasIdData);
+  const idActive = showIdOverlay && canShowId;
+
+  const maxSide = Math.max(...rows.map((r) => Math.max(r.m, r.f)), 1);
+  const maxSidePct = Math.max(...rows.map((r) => Math.max((r.m / safeTotal) * 100, (r.f / safeTotal) * 100)), 0.1);
+  const hoveredRow = hoveredKey ? rows.find((r) => r.key === hoveredKey) : null;
+
+  const formatRatio = (m, f) => (f > 0 ? ((m / f) * 100).toFixed(1) : '—');
+  const formatAvgYr = (t, span) => (span && span > 0 ? Math.round(t / span).toLocaleString() : '—');
 
   return (
     <div>
-      {/* Legend */}
-      <div style={{ display: 'flex', gap: '20px', marginBottom: '20px', flexWrap: 'wrap' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '11px', color: '#737373' }}>
-          <div style={{ width: '28px', height: '10px', backgroundColor: '#4A6572' }} />
-          ကျား (Male)
+      {/* ── Compact Control Toolbar ─────────────────────────── */}
+      <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '8px', marginBottom: '16px' }}>
+        <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px' }}>
+          <SegmentedToggle
+            ariaLabel="Age grouping mode"
+            value={bandMode}
+            onChange={(val) => { setBandMode(val); setHoveredKey(null); }}
+            options={[
+              { key: 'functional', label: 'Functional' },
+              { key: '5yr', label: '5-Year Pyramid' },
+            ]}
+          />
+          <SegmentedToggle
+            ariaLabel="Bar scale mode"
+            value={scaleMode}
+            onChange={setScaleMode}
+            options={[
+              { key: 'count', label: 'Count' },
+              { key: 'pct', label: '%' },
+            ]}
+          />
+          <SegmentedToggle
+            ariaLabel="Display mode"
+            value={displayMode}
+            onChange={setDisplayMode}
+            options={[
+              { key: 'chart', label: 'Chart' },
+              { key: 'table', label: 'Table' },
+            ]}
+          />
         </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '11px', color: '#737373' }}>
-          <div style={{ width: '28px', height: '10px', backgroundColor: '#A1887F' }} />
-          မ (Female)
+
+        <label
+          style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: '6px',
+            fontSize: '11px',
+            color: canShowId ? '#1A1A1A' : '#9CA3AF',
+            cursor: canShowId ? 'pointer' : 'not-allowed',
+            padding: '4px 10px',
+            border: `1px solid ${idActive ? '#1A1A1A' : '#E5E7EB'}`,
+            backgroundColor: idActive ? '#F9FAFB' : '#FFFFFF',
+            fontFamily: "Inter, 'Pyidaungsu', sans-serif",
+            userSelect: 'none',
+          }}
+          title={canShowId ? 'Toggle Smart Card ID coverage overlay' : 'Apply latest migration (20261223) to enable ID coverage by age'}
+        >
+          <input
+            type="checkbox"
+            checked={idActive}
+            disabled={!canShowId}
+            onChange={(e) => setShowIdOverlay(e.target.checked)}
+            style={{ accentColor: '#1A1A1A', margin: 0, cursor: canShowId ? 'pointer' : 'not-allowed' }}
+          />
+          <span>Smart Card လွှမ်းခြုံမှု ပြမည်</span>
+        </label>
+      </div>
+
+      {/* ── Demographic Insight KPI Strip (4 tiles) ─────────── */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-5">
+        <div style={{ padding: '12px 14px', border: '1px solid #E5E7EB', backgroundColor: '#FAFAFA' }}>
+          <div style={{ fontSize: '9px', fontWeight: '700', color: '#737373', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+            Dependency Ratio · မှီခိုမှုအချိုး
+          </div>
+          <div style={{ fontSize: '20px', fontWeight: '700', color: '#1A1A1A', fontFamily: 'var(--font-mono)', fontVariantNumeric: 'tabular-nums', marginTop: '4px', lineHeight: 1.2 }}>
+            {depRatio}
+          </div>
+          <div style={{ fontSize: '10px', color: '#737373', marginTop: '3px', fontFamily: "Inter, 'Pyidaungsu', sans-serif" }}>
+            0–17: {youth0_17.toLocaleString()} · 60+: {old60p.toLocaleString()}
+          </div>
+        </div>
+
+        <div style={{ padding: '12px 14px', border: '1px solid #E5E7EB', backgroundColor: '#FAFAFA' }}>
+          <div style={{ fontSize: '9px', fontWeight: '700', color: '#737373', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+            18+ Adult · အရွယ်ရောက်ပြီး ၁၈+
+          </div>
+          <div style={{ fontSize: '20px', fontWeight: '700', color: '#1A1A1A', fontFamily: 'var(--font-mono)', fontVariantNumeric: 'tabular-nums', marginTop: '4px', lineHeight: 1.2 }}>
+            {adult18p.toLocaleString()}
+          </div>
+          <div style={{ fontSize: '10px', color: '#737373', marginTop: '3px', fontFamily: "Inter, 'Pyidaungsu', sans-serif" }}>
+            {adultPct}% of total · &lt;18: {youth0_17.toLocaleString()}
+          </div>
+        </div>
+
+        <div style={{ padding: '12px 14px', border: '1px solid #E5E7EB', backgroundColor: '#FAFAFA' }}>
+          <div style={{ fontSize: '9px', fontWeight: '700', color: '#737373', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+            Sex Ratio · ကျား/မ အချိုး
+          </div>
+          <div style={{ fontSize: '20px', fontWeight: '700', color: '#1A1A1A', fontFamily: 'var(--font-mono)', fontVariantNumeric: 'tabular-nums', marginTop: '4px', lineHeight: 1.2 }}>
+            {sexRatio}
+          </div>
+          <div style={{ fontSize: '10px', color: '#737373', marginTop: '3px', fontFamily: "Inter, 'Pyidaungsu', sans-serif" }}>
+            မ ၁၀၀ လျှင် ကျား {sexRatio} ဦး
+          </div>
+        </div>
+
+        <div style={{ padding: '12px 14px', border: '1px solid #E5E7EB', backgroundColor: '#FAFAFA' }}>
+          <div style={{ fontSize: '9px', fontWeight: '700', color: '#737373', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+            Avg HH Size · ပျမ်းမျှ အထစ အရွယ်အစား
+          </div>
+          <div style={{ fontSize: '20px', fontWeight: '700', color: '#1A1A1A', fontFamily: 'var(--font-mono)', fontVariantNumeric: 'tabular-nums', marginTop: '4px', lineHeight: 1.2 }}>
+            {avgHhSize}
+          </div>
+          <div style={{ fontSize: '10px', color: '#737373', marginTop: '3px', fontFamily: "Inter, 'Pyidaungsu', sans-serif" }}>
+            {households.toLocaleString()} အိမ်ထောင်စု
+          </div>
         </div>
       </div>
 
-      {/* Pyramid rows — rendered bottom-up visually by reversing */}
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-        {[...rows].reverse().map((row) => {
-          const mPct  = (row.m / maxSide * 100).toFixed(1);
-          const fPct  = (row.f / maxSide * 100).toFixed(1);
-          const tPct  = (row.t / total * 100).toFixed(1);
-          const isHovered = hoveredRow === row.key;
+      {/* 5-Year fallback notice if migration not applied yet */}
+      {bandMode === '5yr' && !has5Yr && (
+        <div style={{ padding: '16px', border: '1px solid #FDE68A', backgroundColor: '#FFFBEB', color: '#92400E', fontSize: '12px', marginBottom: '12px' }}>
+          5-Year Pyramid data is not available yet from the database RPC. Apply migration <code>20261223_align_age_groups_and_id_bands.sql</code> to enable equal 5-year cohorts (showing Functional bands below).
+        </div>
+      )}
 
-          return (
-            <div
-              key={row.key}
-              style={{
-                cursor: 'pointer',
-                transition: 'opacity 0.25s cubic-bezier(0.25, 0.8, 0.25, 1), transform 0.25s cubic-bezier(0.25, 0.8, 0.25, 1), background-color 0.25s ease',
-                opacity: anyHovered && !isHovered ? 0.45 : 1,
-                transform: isHovered ? 'scale(1.008)' : 'scale(1)',
-                padding: '4px 6px',
-                margin: '0 -6px',
-                borderRadius: '4px',
-                backgroundColor: isHovered ? `${row.color}08` : 'transparent',
-              }}
-              onMouseEnter={() => setHoveredRow(row.key)}
-              onMouseLeave={() => setHoveredRow(null)}
-            >
-              <div style={{ display: 'flex', alignItems: 'stretch', gap: '0', minHeight: '36px' }}>
-
-                {/* Male bar (grows LEFT) */}
-                <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: '6px', paddingRight: '8px' }}>
-                  <span style={{ fontSize: '10px', color: isHovered ? '#1A1A1A' : '#737373', fontFamily: 'var(--font-mono)', flexShrink: 0, fontWeight: isHovered ? '700' : 'normal', transition: 'color 0.2s, font-weight 0.2s' }}>{row.m.toLocaleString()}</span>
-                  <div style={{ width: `${mPct}%`, maxWidth: '100%', height: 'clamp(24px, 2.2vw, 36px)', backgroundColor: '#4A6572', transition: 'width 0.6s ease-out, filter 0.2s', filter: isHovered ? 'brightness(1.1)' : 'brightness(1)', flexShrink: 0 }} />
-                </div>
-
-                {/* Center: age label */}
-                <div style={{
-                  width: 'clamp(72px, 7vw, 96px)', flexShrink: 0, textAlign: 'center', padding: '0 4px',
-                  borderLeft: `3px solid ${row.color}`, borderRight: `3px solid ${row.color}`,
-                  display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center',
-                  backgroundColor: isHovered ? `${row.color}22` : `${row.color}12`,
-                  transition: 'background-color 0.25s ease',
-                }}>
-                  <span style={{ fontSize: '12px', fontWeight: '700', color: row.color, lineHeight: 1, transform: isHovered ? 'scale(1.06)' : 'scale(1)', transition: 'transform 0.25s ease' }}>{row.label}</span>
-                  <span style={{ fontSize: '9px', color: isHovered ? '#1A1A1A' : '#9CA3AF', lineHeight: 1.2, marginTop: '1px', transition: 'color 0.25s ease' }}>{row.labelEn}</span>
-                </div>
-
-                {/* Female bar (grows RIGHT) */}
-                <div style={{ flex: 1, display: 'flex', alignItems: 'center', gap: '6px', paddingLeft: '8px' }}>
-                  <div style={{ width: `${fPct}%`, maxWidth: '100%', height: 'clamp(24px, 2.2vw, 36px)', backgroundColor: '#A1887F', transition: 'width 0.6s ease-out, filter 0.2s', filter: isHovered ? 'brightness(1.1)' : 'brightness(1)', flexShrink: 0 }} />
-                  <span style={{ fontSize: '10px', color: isHovered ? '#1A1A1A' : '#737373', fontFamily: 'var(--font-mono)', flexShrink: 0, fontWeight: isHovered ? '700' : 'normal', transition: 'color 0.2s, font-weight 0.2s' }}>{row.f.toLocaleString()}</span>
-                </div>
-              </div>
-
-              {/* Use-case annotation + total */}
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginTop: '2px', paddingLeft: 'calc(50% - 36px)', paddingBottom: '4px', borderBottom: isHovered ? '1px dashed rgba(0,0,0,0.15)' : '1px dashed #F3F4F6', transition: 'border-bottom-color 0.2s' }}>
-                <span style={{ fontSize: '9px', color: isHovered ? '#1A1A1A' : '#9CA3AF', fontWeight: isHovered ? '600' : 'normal', transition: 'color 0.2s' }}>Total {row.t.toLocaleString()} ({tPct}%)</span>
-              </div>
+      {displayMode === 'chart' ? (
+        <>
+          {/* Legend */}
+          <div style={{ display: 'flex', gap: '16px', marginBottom: '14px', flexWrap: 'wrap', alignItems: 'center', fontSize: '11px', color: '#525252' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+              <div style={{ width: '20px', height: '10px', backgroundColor: '#4A6572' }} />
+              <span>ကျား (Male){idActive ? ' · ID ရှိပြီး' : ''}</span>
             </div>
-          );
-        })}
-      </div>
+            {idActive && (
+              <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                <div style={{ width: '20px', height: '10px', backgroundColor: 'rgba(74, 101, 114, 0.35)' }} />
+                <span>ကျား · ID မရှိသေး</span>
+              </div>
+            )}
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+              <div style={{ width: '20px', height: '10px', backgroundColor: '#A1887F' }} />
+              <span>မ (Female){idActive ? ' · ID ရှိပြီး' : ''}</span>
+            </div>
+            {idActive && (
+              <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                <div style={{ width: '20px', height: '10px', backgroundColor: 'rgba(161, 136, 127, 0.35)' }} />
+                <span>မ · ID မရှိသေး</span>
+              </div>
+            )}
+          </div>
+
+          {/* Pyramid rows — oldest band at top */}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: bandMode === '5yr' && has5Yr ? '4px' : '6px' }}>
+            {[...rows].reverse().map((row) => {
+              const mShare = (row.m / safeTotal) * 100;
+              const fShare = (row.f / safeTotal) * 100;
+              const mTrackPct = scaleMode === 'pct' ? (mShare / maxSidePct) * 100 : (row.m / maxSide) * 100;
+              const fTrackPct = scaleMode === 'pct' ? (fShare / maxSidePct) * 100 : (row.f / maxSide) * 100;
+              const mIdFrac = row.m > 0 ? Math.min(100, (row.idM / row.m) * 100) : 0;
+              const fIdFrac = row.f > 0 ? Math.min(100, (row.idF / row.f) * 100) : 0;
+              const isHovered = hoveredKey === row.key;
+              const anyHovered = hoveredKey !== null;
+              const barH = bandMode === '5yr' && has5Yr ? '20px' : 'clamp(26px, 2.3vw, 34px)';
+
+              return (
+                <div
+                  key={row.key}
+                  onMouseEnter={() => setHoveredKey(row.key)}
+                  onMouseLeave={() => setHoveredKey(null)}
+                  style={{
+                    cursor: 'pointer',
+                    opacity: anyHovered && !isHovered ? 0.48 : 1,
+                    backgroundColor: isHovered ? '#F9FAFB' : 'transparent',
+                    padding: '3px 4px',
+                    transition: 'opacity 180ms ease, background-color 150ms ease',
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0', minHeight: bandMode === '5yr' && has5Yr ? '26px' : '40px' }}>
+                    {/* Male side (reserved numeric slot + remaining bar track growing LEFT) */}
+                    <div style={{ flex: 1, minWidth: 0, display: 'flex', alignItems: 'center', gap: '8px', paddingRight: '8px' }}>
+                      <span style={{
+                        width: '58px',
+                        minWidth: '58px',
+                        flexShrink: 0,
+                        textAlign: 'right',
+                        fontSize: '11px',
+                        fontFamily: 'var(--font-mono)',
+                        fontVariantNumeric: 'tabular-nums',
+                        color: isHovered ? '#1A1A1A' : '#525252',
+                        fontWeight: isHovered ? '700' : '500',
+                      }}>
+                        {scaleMode === 'pct' ? `${mShare.toFixed(1)}%` : row.m.toLocaleString()}
+                      </span>
+                      <div style={{ flex: 1, minWidth: 0, display: 'flex', justifyContent: 'flex-end', overflow: 'hidden' }}>
+                        <div style={{
+                          width: `${Math.min(100, mTrackPct).toFixed(1)}%`,
+                          height: barH,
+                          display: 'flex',
+                          transition: 'width 0.5s ease-out',
+                          minWidth: row.m > 0 ? '2px' : '0',
+                        }}>
+                          {idActive ? (
+                            <>
+                              <div style={{ width: `${(100 - mIdFrac).toFixed(1)}%`, height: '100%', backgroundColor: 'rgba(74, 101, 114, 0.35)' }} />
+                              <div style={{ width: `${mIdFrac.toFixed(1)}%`, height: '100%', backgroundColor: '#4A6572' }} />
+                            </>
+                          ) : (
+                            <div style={{ width: '100%', height: '100%', backgroundColor: '#4A6572' }} />
+                          )}
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Center age badge — neutral styling, clean line-height */}
+                    <div
+                      title={row.stage}
+                      style={{
+                        width: 'clamp(76px, 8vw, 100px)',
+                        flexShrink: 0,
+                        textAlign: 'center',
+                        padding: bandMode === '5yr' && has5Yr ? '3px 4px' : '4px 6px',
+                        border: `1px solid ${isHovered ? '#1A1A1A' : '#E5E7EB'}`,
+                        backgroundColor: isHovered ? '#F3F4F6' : '#F9FAFB',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        gap: '2px',
+                        transition: 'border-color 150ms, background-color 150ms',
+                      }}
+                    >
+                      <span style={{ fontSize: '12px', fontWeight: '700', color: '#1A1A1A', lineHeight: 1.35, fontFamily: "Inter, 'Pyidaungsu', sans-serif" }}>
+                        {row.label}
+                      </span>
+                      {bandMode === 'functional' && (
+                        <span style={{ fontSize: '9px', color: '#737373', lineHeight: 1.35 }}>
+                          {row.labelEn}
+                        </span>
+                      )}
+                    </div>
+
+                    {/* Female side (bar track growing RIGHT + reserved numeric slot) */}
+                    <div style={{ flex: 1, minWidth: 0, display: 'flex', alignItems: 'center', gap: '8px', paddingLeft: '8px' }}>
+                      <div style={{ flex: 1, minWidth: 0, display: 'flex', justifyContent: 'flex-start', overflow: 'hidden' }}>
+                        <div style={{
+                          width: `${Math.min(100, fTrackPct).toFixed(1)}%`,
+                          height: barH,
+                          display: 'flex',
+                          transition: 'width 0.5s ease-out',
+                          minWidth: row.f > 0 ? '2px' : '0',
+                        }}>
+                          {idActive ? (
+                            <>
+                              <div style={{ width: `${fIdFrac.toFixed(1)}%`, height: '100%', backgroundColor: '#A1887F' }} />
+                              <div style={{ width: `${(100 - fIdFrac).toFixed(1)}%`, height: '100%', backgroundColor: 'rgba(161, 136, 127, 0.35)' }} />
+                            </>
+                          ) : (
+                            <div style={{ width: '100%', height: '100%', backgroundColor: '#A1887F' }} />
+                          )}
+                        </div>
+                      </div>
+                      <span style={{
+                        width: '58px',
+                        minWidth: '58px',
+                        flexShrink: 0,
+                        textAlign: 'left',
+                        fontSize: '11px',
+                        fontFamily: 'var(--font-mono)',
+                        fontVariantNumeric: 'tabular-nums',
+                        color: isHovered ? '#1A1A1A' : '#525252',
+                        fontWeight: isHovered ? '700' : '500',
+                      }}>
+                        {scaleMode === 'pct' ? `${fShare.toFixed(1)}%` : row.f.toLocaleString()}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Hover Detail Inline Readout */}
+          <div style={{
+            marginTop: '12px',
+            padding: '8px 12px',
+            backgroundColor: '#FAFAFA',
+            border: '1px solid #E5E7EB',
+            minHeight: '36px',
+            display: 'flex',
+            alignItems: 'center',
+            flexWrap: 'wrap',
+            gap: '6px 12px',
+            fontSize: '11px',
+            color: '#525252',
+            fontFamily: "Inter, 'Pyidaungsu', sans-serif",
+          }}>
+            {hoveredRow ? (() => {
+              const tPct = ((hoveredRow.t / safeTotal) * 100).toFixed(1);
+              const ratio = formatRatio(hoveredRow.m, hoveredRow.f);
+              const idTotal = hoveredRow.idM + hoveredRow.idF;
+              const idPct = hoveredRow.t > 0 ? ((idTotal / hoveredRow.t) * 100).toFixed(1) : '0.0';
+              const missingId = Math.max(0, hoveredRow.t - idTotal);
+              return (
+                <>
+                  <strong style={{ color: '#1A1A1A' }}>{hoveredRow.label} ({hoveredRow.stage})</strong>
+                  <span style={{ fontFamily: 'var(--font-mono)', fontVariantNumeric: 'tabular-nums' }}>
+                    M {hoveredRow.m.toLocaleString()} / F {hoveredRow.f.toLocaleString()} / Total {hoveredRow.t.toLocaleString()} ({tPct}%)
+                  </span>
+                  <span>Sex Ratio: <strong>{ratio}</strong></span>
+                  {hoveredRow.hasIdData && (
+                    <>
+                      <span>ID Issued: <strong>{idTotal.toLocaleString()}</strong> ({idPct}%)</span>
+                      <span>Missing ID: <strong>{missingId.toLocaleString()}</strong></span>
+                    </>
+                  )}
+                  <span>Avg/Year: <strong>{formatAvgYr(hoveredRow.t, hoveredRow.span)}</strong></span>
+                </>
+              );
+            })() : (
+              <span style={{ color: '#9CA3AF', fontSize: '10px' }}>
+                Hover any age band to inspect Male / Female / Total, Sex Ratio, Smart Card coverage, and Per-Year average.
+              </span>
+            )}
+          </div>
+        </>
+      ) : (
+        /* ── Table View ─────────────────────────────────────── */
+        <div style={{ overflowX: 'auto', border: '1px solid #E5E7EB' }}>
+          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '12px', fontFamily: "Inter, 'Pyidaungsu', sans-serif" }}>
+            <thead>
+              <tr style={{ backgroundColor: '#FAFAFA', borderBottom: '1px solid #E5E7EB' }}>
+                <th style={{ padding: '9px 10px', textAlign: 'left', fontSize: '10px', fontWeight: '700', color: '#737373', textTransform: 'uppercase' }}>Age Group</th>
+                <th style={{ padding: '9px 8px', textAlign: 'right', fontSize: '10px', fontWeight: '700', color: '#4A6572', textTransform: 'uppercase' }}>Male</th>
+                <th style={{ padding: '9px 8px', textAlign: 'right', fontSize: '10px', fontWeight: '700', color: '#A1887F', textTransform: 'uppercase' }}>Female</th>
+                <th style={{ padding: '9px 8px', textAlign: 'right', fontSize: '10px', fontWeight: '700', color: '#1A1A1A', textTransform: 'uppercase' }}>Total</th>
+                <th style={{ padding: '9px 8px', textAlign: 'right', fontSize: '10px', fontWeight: '700', color: '#737373', textTransform: 'uppercase' }}>%</th>
+                <th style={{ padding: '9px 8px', textAlign: 'right', fontSize: '10px', fontWeight: '700', color: '#737373', textTransform: 'uppercase' }}>Per-Year Avg</th>
+                <th style={{ padding: '9px 8px', textAlign: 'right', fontSize: '10px', fontWeight: '700', color: '#737373', textTransform: 'uppercase' }}>Sex Ratio (M/100F)</th>
+                {canShowId && (
+                  <th style={{ padding: '9px 10px', textAlign: 'right', fontSize: '10px', fontWeight: '700', color: '#1A1A1A', textTransform: 'uppercase' }}>ID Coverage %</th>
+                )}
+              </tr>
+            </thead>
+            <tbody>
+              {[...rows].reverse().map((row, idx) => {
+                const tPct = total > 0 ? ((row.t / total) * 100).toFixed(1) : '0.0';
+                const idTotal = row.idM + row.idF;
+                const idCov = row.t > 0 ? ((idTotal / row.t) * 100).toFixed(1) : '0.0';
+                return (
+                  <tr key={row.key} style={{ borderBottom: '1px solid #F3F4F6', backgroundColor: idx % 2 === 1 ? '#FAFAFA' : '#FFFFFF' }}>
+                    <td style={{ padding: '8px 10px' }}>
+                      <div style={{ fontWeight: '600', color: '#1A1A1A' }}>{row.label} ({row.labelEn})</div>
+                      {bandMode === 'functional' && <div style={{ fontSize: '10px', color: '#737373' }}>{row.stage}</div>}
+                    </td>
+                    <td style={{ padding: '8px', textAlign: 'right', fontFamily: 'var(--font-mono)', fontVariantNumeric: 'tabular-nums' }}>{row.m.toLocaleString()}</td>
+                    <td style={{ padding: '8px', textAlign: 'right', fontFamily: 'var(--font-mono)', fontVariantNumeric: 'tabular-nums' }}>{row.f.toLocaleString()}</td>
+                    <td style={{ padding: '8px', textAlign: 'right', fontFamily: 'var(--font-mono)', fontVariantNumeric: 'tabular-nums', fontWeight: '700', color: '#1A1A1A' }}>{row.t.toLocaleString()}</td>
+                    <td style={{ padding: '8px', textAlign: 'right', fontFamily: 'var(--font-mono)', fontVariantNumeric: 'tabular-nums', color: '#525252' }}>{tPct}%</td>
+                    <td style={{ padding: '8px', textAlign: 'right', fontFamily: 'var(--font-mono)', fontVariantNumeric: 'tabular-nums', color: '#525252' }}>{formatAvgYr(row.t, row.span)}</td>
+                    <td style={{ padding: '8px', textAlign: 'right', fontFamily: 'var(--font-mono)', fontVariantNumeric: 'tabular-nums', color: '#525252' }}>{formatRatio(row.m, row.f)}</td>
+                    {canShowId && (
+                      <td style={{ padding: '8px 10px', textAlign: 'right', fontFamily: 'var(--font-mono)', fontVariantNumeric: 'tabular-nums', fontWeight: '600', color: '#1A1A1A' }}>
+                        {idCov}% <span style={{ fontSize: '10px', color: '#737373', fontWeight: '400' }}>({idTotal.toLocaleString()})</span>
+                      </td>
+                    )}
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {/* Unknown Age footnote for exact reconciliation with Total Population */}
+      {unknownAge > 0 && (
+        <div style={{
+          marginTop: '10px',
+          padding: '6px 10px',
+          fontSize: '11px',
+          color: '#737373',
+          backgroundColor: '#FAFAFA',
+          borderLeft: '3px solid #D1D5DB',
+          fontFamily: "Inter, 'Pyidaungsu', sans-serif",
+        }}>
+          အသက်မသိ / Unknown Age: <strong style={{ fontFamily: 'var(--font-mono)', color: '#525252' }}>{unknownAge.toLocaleString()}</strong>{' '}
+          ({total > 0 ? ((unknownAge / total) * 100).toFixed(1) : '0.0'}%) — excluded from pyramid bars above.
+        </div>
+      )}
 
       {/* Total Male / Female summary row */}
       <div style={{
-        marginTop: '20px',
-        paddingTop: '16px',
+        marginTop: '18px',
+        paddingTop: '14px',
         borderTop: '2px solid #E5E7EB',
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
         gap: '40px'
       }}>
-        {/* Total Male */}
         <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
           <div style={{ width: '36px', height: '12px', backgroundColor: '#4A6572' }} />
           <div style={{ textAlign: 'center' }}>
             <div style={{ fontSize: '10px', color: '#737373', fontWeight: '600' }}>ကျား စုစုပေါင်း</div>
             <div style={{ fontSize: '10px', color: '#9CA3AF' }}>Total Male</div>
-            <div style={{ fontSize: '20px', fontWeight: '700', color: '#1A1A1A', fontFamily: 'var(--font-mono)' }}>
-              {stats.male?.toLocaleString() || 0}
+            <div style={{ fontSize: '20px', fontWeight: '700', color: '#1A1A1A', fontFamily: 'var(--font-mono)', fontVariantNumeric: 'tabular-nums' }}>
+              {maleTotal.toLocaleString()}
             </div>
           </div>
         </div>
 
-        {/* Divider */}
-        <div style={{ width: '1px', height: '50px', backgroundColor: '#E5E7EB' }} />
+        <div style={{ width: '1px', height: '48px', backgroundColor: '#E5E7EB' }} />
 
-        {/* Total Female */}
         <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
           <div style={{ textAlign: 'center' }}>
             <div style={{ fontSize: '10px', color: '#737373', fontWeight: '600' }}>မ စုစုပေါင်း</div>
             <div style={{ fontSize: '10px', color: '#9CA3AF' }}>Total Female</div>
-            <div style={{ fontSize: '20px', fontWeight: '700', color: '#1A1A1A', fontFamily: 'var(--font-mono)' }}>
-              {stats.female?.toLocaleString() || 0}
+            <div style={{ fontSize: '20px', fontWeight: '700', color: '#1A1A1A', fontFamily: 'var(--font-mono)', fontVariantNumeric: 'tabular-nums' }}>
+              {femaleTotal.toLocaleString()}
             </div>
           </div>
           <div style={{ width: '36px', height: '12px', backgroundColor: '#A1887F' }} />
@@ -426,7 +917,7 @@ const AgePyramid = ({ stats }) => {
       </div>
 
       {/* X-axis scale hint */}
-      <div style={{ marginTop: '12px', display: 'flex', justifyContent: 'center', gap: '4px', fontSize: '9px', color: '#C0C0C0' }}>
+      <div style={{ marginTop: '10px', display: 'flex', justifyContent: 'center', gap: '4px', fontSize: '9px', color: '#C0C0C0' }}>
         <span>← ကျား</span>
         <span style={{ flex: 1, textAlign: 'center', borderTop: '1px solid #E5E7EB', marginTop: '6px' }} />
         <span>မ →</span>
@@ -436,7 +927,7 @@ const AgePyramid = ({ stats }) => {
 };
 
 // ─── Cache ─────────────────────────────────────────────────
-const CACHE_KEY = 'tps_demo_cache_v1';
+const CACHE_KEY = 'tps_demo_cache_v2';
 const CACHE_TTL_MS = 5 * 60 * 1000;
 
 const readCache = (key) => {
@@ -449,17 +940,17 @@ const readCache = (key) => {
   } catch { return null; }
 };
 const writeCache = (key, data) => {
-  try { sessionStorage.setItem(key, JSON.stringify({ timestamp: Date.now(), data })); } catch {}
+  try { sessionStorage.setItem(key, JSON.stringify({ timestamp: Date.now(), data })); } catch { }
 };
 
 // ─── Colors ────────────────────────────────────────────────
 const colors = {
   forestGreen: '#1D4ED8',
   earthyBrown: '#8D6E63',
-  slateGray:   '#4A6572',
-  tealDusk:    '#00695C',
-  black:       '#1A1A1A',
-  
+  slateGray: '#4A6572',
+  tealDusk: '#00695C',
+  black: '#1A1A1A',
+
   // Custom high-contrast multi-segment palettes
   religionPalette: [
     '#8D6E63', // Earthy Brown (Primary)
@@ -486,7 +977,14 @@ const colors = {
     '#EF6C00', // Amber Orange
     '#558B2F', // Olive Green
     '#6D4C41', // Warm Brown
-    '#37474F'  // Slate Charcoal
+    '#37474F', // Slate Charcoal
+    '#1565C0', // Cobalt Blue
+    '#6A1B9A', // Deep Purple
+    '#00838F', // Dark Cyan
+    '#C62828', // Deep Red
+    '#9E9D24', // Moss Gold
+    '#4E342E', // Espresso
+    '#546E7A'  // Steel Blue Gray
   ]
 };
 
@@ -615,20 +1113,21 @@ const DemographicDashboard = ({ user }) => {
     ? user.allowed_townships : null;
   const isViewer = user?.access_level === 'viewer' || user?.access_level === 'sub_township';
   const [statsData, setStatsData] = useState(null);
-  const [loading, setLoading]     = useState(true);
-  const [error, setError]         = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(null);
 
-  const [districts, setDistricts]               = useState([]);
-  const [townships, setTownships]               = useState([]);
-  const [wards, setWards]                       = useState([]);
-  const [groups, setGroups]                     = useState([]);
+  const [districts, setDistricts] = useState([]);
+  const [townships, setTownships] = useState([]);
+  const [wards, setWards] = useState([]);
+  const [groups, setGroups] = useState([]);
   const [filteredVillages, setFilteredVillages] = useState([]);
 
   const [selectedDistrict, setSelectedDistrict] = useState('');
   const [selectedTownship, setSelectedTownship] = useState('');
-  const [selectedWard, setSelectedWard]         = useState('');
-  const [selectedGroup, setSelectedGroup]       = useState('');
-  const [selectedVillage, setSelectedVillage]   = useState('');
+  const [selectedWard, setSelectedWard] = useState('');
+  const [selectedGroup, setSelectedGroup] = useState('');
+  const [selectedVillage, setSelectedVillage] = useState('');
+  const [occViewMode, setOccViewMode] = useState('category');
 
   const [isMobile, setIsMobile] = useState(() => typeof window !== 'undefined' && window.innerWidth < 640);
   useEffect(() => {
@@ -636,8 +1135,8 @@ const DemographicDashboard = ({ user }) => {
     window.addEventListener('resize', handleResize);
     return () => window.removeEventListener('resize', handleResize);
   }, []);
-  const [reqSending,    setReqSending]    = useState(false);
-  const [reqSent,       setReqSent]       = useState(null);
+  const [reqSending, setReqSending] = useState(false);
+  const [reqSent, setReqSent] = useState(null);
   const [approvedTypes, setApprovedTypes] = useState(new Set());
 
   // Load already-approved requests + subscribe to live approval changes
@@ -654,8 +1153,10 @@ const DemographicDashboard = ({ user }) => {
       });
     const ch = supabase
       .channel(`demo-req-${user.id}`)
-      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'print_export_requests',
-        filter: `requester_id=eq.${user.id}` }, (payload) => {
+      .on('postgres_changes', {
+        event: 'UPDATE', schema: 'public', table: 'print_export_requests',
+        filter: `requester_id=eq.${user.id}`
+      }, (payload) => {
         if (payload.new.page === 'demographics' && payload.new.status === 'resolved') {
           setApprovedTypes(prev => new Set([...prev, payload.new.export_type]));
         }
@@ -679,17 +1180,17 @@ const DemographicDashboard = ({ user }) => {
     setReqSending(true);
     try {
       const { error } = await supabase.from('print_export_requests').insert({
-        requester_id:   user.id,
+        requester_id: user.id,
         requester_name: user.profile?.display_name || user.profile?.username || user.email || 'Unknown',
-        page:           'demographics',
-        export_type:    exportType,
+        page: 'demographics',
+        export_type: exportType,
         filters: {
           district: selectedDistrict || null,
           township: selectedTownship || null,
-          ward:     selectedWard     || null,
-          group:    selectedGroup    || null,
-          village:  selectedVillage  || null,
-          _level:   user?.access_level || 'viewer',
+          ward: selectedWard || null,
+          group: selectedGroup || null,
+          village: selectedVillage || null,
+          _level: user?.access_level || 'viewer',
         },
       });
       if (error) throw error;
@@ -773,7 +1274,7 @@ const DemographicDashboard = ({ user }) => {
   const loadStats = useCallback(async (forceRefresh = false) => {
     setLoading(true);
     setError(null);
-    const cacheKey = `${userCachePrefix}_${selectedDistrict||'all'}_${selectedTownship||'all'}_${selectedWard||'all'}_${selectedGroup||'all'}_${selectedVillage||'all'}`;
+    const cacheKey = `${userCachePrefix}_${selectedDistrict || 'all'}_${selectedTownship || 'all'}_${selectedWard || 'all'}_${selectedGroup || 'all'}_${selectedVillage || 'all'}`;
     if (!forceRefresh) {
       const cached = readCache(cacheKey);
       if (cached) { setStatsData(cached); setLoading(false); return; }
@@ -782,9 +1283,9 @@ const DemographicDashboard = ({ user }) => {
       const { data, error: rpcErr } = await supabase.rpc('stats_breakdown', {
         p_district: selectedDistrict || null,
         p_township: selectedTownship || null,
-        p_ward:     selectedWard     || null,
-        p_village:  selectedVillage  || null,
-        p_group:    selectedGroup    || null,
+        p_ward: selectedWard || null,
+        p_village: selectedVillage || null,
+        p_group: selectedGroup || null,
       });
       if (rpcErr) throw rpcErr;
       setStatsData(data);
@@ -830,14 +1331,14 @@ const DemographicDashboard = ({ user }) => {
   }, [selectedWard]);
 
   // ─── Derived data ─────────────────────────────────────────
-  const totalStats      = statsData?.totalStats || {};
-  const allReligions    = statsData?.allReligions || [];
+  const totalStats = statsData?.totalStats || {};
+  const allReligions = statsData?.allReligions || [];
   const allNationalities = statsData?.allNationalities || [];
-  const allOccupations  = statsData?.allOccupations || [];
+  const allOccupations = statsData?.allOccupations || [];
 
-  const totalPopulation = totalStats.total  || 0;
-  const totalMale       = totalStats.male   || 0;
-  const totalFemale     = totalStats.female || 0;
+  const totalPopulation = totalStats.total || 0;
+  const totalMale = totalStats.male || 0;
+  const totalFemale = totalStats.female || 0;
   const religiousData = allReligions.map(r => ({
     label: r, count: totalStats.relCounts?.[r] || 0,
   })).sort((a, b) => b.count - a.count);
@@ -854,9 +1355,11 @@ const DemographicDashboard = ({ user }) => {
     .map(([label, count]) => ({ label, count }))
     .sort((a, b) => b.count - a.count);
 
-  const occupationData = allOccupations.map(o => ({
-    label: o, count: totalStats.occCounts?.[o] || 0,
-  })).sort((a, b) => b.count - a.count);
+  const occupationData = occViewMode === 'category'
+    ? groupOccupationsByCategory(allOccupations, totalStats.occCounts)
+    : allOccupations.map(o => ({
+      label: o, count: totalStats.occCounts?.[o] || 0,
+    })).sort((a, b) => b.count - a.count);
 
   return (
     <div className="flex flex-col gap-8 p-6 sm:p-8 xl:p-10 max-w-7xl xl:max-w-[1440px] mx-auto">
@@ -878,7 +1381,7 @@ const DemographicDashboard = ({ user }) => {
                 Object.keys(sessionStorage)
                   .filter(k => k.startsWith(userCachePrefix) || k === CACHE_KEY)
                   .forEach(k => sessionStorage.removeItem(k));
-              } catch {}
+              } catch { }
               loadDistricts();
               loadStats(true);
             }}
@@ -1025,8 +1528,8 @@ const DemographicDashboard = ({ user }) => {
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 xl:gap-4 mb-4">
             {[
               { label: 'Total Population', value: totalPopulation, accent: colors.forestGreen, textColor: colors.forestGreen },
-              { label: 'Male · ကျား',       value: totalMale,      accent: colors.slateGray   },
-              { label: 'Female · မ',        value: totalFemale,    accent: '#A1887F'           },
+              { label: 'Male · ကျား', value: totalMale, accent: colors.slateGray },
+              { label: 'Female · မ', value: totalFemale, accent: '#A1887F' },
             ].map(({ label, value, accent, textColor }) => (
               <div key={label} style={{ backgroundColor: '#fff', border: '1px solid #E5E7EB', padding: '16px 20px', borderTop: `3px solid ${accent}` }} className="xl:py-5 xl:px-6">
                 <div style={{ fontSize: '10px', color: '#737373', fontWeight: '600', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: '8px' }}>{label}</div>
@@ -1053,10 +1556,45 @@ const DemographicDashboard = ({ user }) => {
 
           {/* ── Occupation Statistics (full width) ────────── */}
           <div style={sectionCardStyle}>
-            <div style={sectionTitleStyle}>
-              <Briefcase size={13} color={colors.black} /> OCCUPATION STATISTICS
+            <div style={{ ...sectionTitleStyle, justifyContent: 'space-between', flexWrap: 'wrap' }}>
+              <span style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <Briefcase size={13} color={colors.black} /> OCCUPATION STATISTICS
+              </span>
+              <div style={{ display: 'inline-flex', border: '1px solid #E5E7EB' }} role="group" aria-label="Occupation view mode">
+                {[
+                  { key: 'category', label: 'Category' },
+                  { key: 'detail', label: 'Detail' },
+                ].map(({ key, label }) => {
+                  const active = occViewMode === key;
+                  return (
+                    <button
+                      key={key}
+                      type="button"
+                      onClick={() => setOccViewMode(key)}
+                      style={{
+                        padding: '3px 10px',
+                        fontSize: '10px',
+                        fontWeight: '600',
+                        textTransform: 'uppercase',
+                        letterSpacing: '0.05em',
+                        cursor: 'pointer',
+                        border: 'none',
+                        backgroundColor: active ? '#1A1A1A' : '#FFFFFF',
+                        color: active ? '#FFFFFF' : '#737373',
+                        transition: 'background-color 120ms, color 120ms',
+                      }}
+                    >
+                      {label}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
-            <CircleStatChart data={occupationData} colorsPalette={colors.occupationPalette} />
+            <CircleStatChart
+              data={occupationData}
+              colorsPalette={colors.occupationPalette}
+              showHoverDetails={occViewMode === 'category'}
+            />
           </div>
 
           {/* ── Age Pyramid (full width) ───────────────────── */}
@@ -1069,27 +1607,27 @@ const DemographicDashboard = ({ user }) => {
 
           {/* ── Print / Export toolbar ─────────────────────── */}
           {isViewer ? (
-            <div className="tps-stats-toolbar" style={{ display:'flex', gap:'8px', justifyContent:'flex-end', marginTop:'8px', flexWrap:'wrap', alignItems:'center' }}>
+            <div className="tps-stats-toolbar" style={{ display: 'flex', gap: '8px', justifyContent: 'flex-end', marginTop: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
               {approvedTypes.has('print') ? (
-                <button type="button" onClick={() => { printDemographicDashboard({ totalStats, allReligions, allNationalities, allOccupations, selectedDistrict, selectedTownship, selectedWard, selectedGroup, selectedVillage }); markUsed('print'); }}
-                  onMouseOver={e => { e.currentTarget.style.backgroundColor='#065F46'; }}
-                  onMouseOut={e => { e.currentTarget.style.backgroundColor='#15803D'; }}
-                  style={{ display:'flex', alignItems:'center', gap:'6px', padding:'8px 16px', border:'1px solid #15803D', backgroundColor:'#15803D', color:'#FFFFFF', fontSize:'11px', fontWeight:'600', cursor:'pointer', textTransform:'uppercase', letterSpacing:'0.05em', flexShrink:0, transition:'background-color 120ms' }}>
+                <button type="button" onClick={() => { printDemographicDashboard({ totalStats, allReligions, allNationalities, allOccupations, selectedDistrict, selectedTownship, selectedWard, selectedGroup, selectedVillage, occViewMode }); markUsed('print'); }}
+                  onMouseOver={e => { e.currentTarget.style.backgroundColor = '#065F46'; }}
+                  onMouseOut={e => { e.currentTarget.style.backgroundColor = '#15803D'; }}
+                  style={{ display: 'flex', alignItems: 'center', gap: '6px', padding: '8px 16px', border: '1px solid #15803D', backgroundColor: '#15803D', color: '#FFFFFF', fontSize: '11px', fontWeight: '600', cursor: 'pointer', textTransform: 'uppercase', letterSpacing: '0.05em', flexShrink: 0, transition: 'background-color 120ms' }}>
                   <Printer size={13} /> Print — Legal (Approved)
                 </button>
               ) : (
                 <button type="button" onClick={() => submitRequest('print')} disabled={reqSending || reqSent === 'print'}
-                  style={{ display:'flex', alignItems:'center', gap:'6px', padding:'8px 16px', border:'1px solid #1A1A1A', backgroundColor:'#1A1A1A', color:'#FFFFFF', fontSize:'11px', fontWeight:'500', cursor: reqSending ? 'not-allowed' : 'pointer', textTransform:'uppercase', letterSpacing:'0.05em', flexShrink:0, opacity: reqSent === 'print' ? 0.6 : 1 }}>
+                  style={{ display: 'flex', alignItems: 'center', gap: '6px', padding: '8px 16px', border: '1px solid #1A1A1A', backgroundColor: '#1A1A1A', color: '#FFFFFF', fontSize: '11px', fontWeight: '500', cursor: reqSending ? 'not-allowed' : 'pointer', textTransform: 'uppercase', letterSpacing: '0.05em', flexShrink: 0, opacity: reqSent === 'print' ? 0.6 : 1 }}>
                   {reqSent === 'print' ? <><CheckCircle2 size={13} /> Requested</> : <><Send size={13} /> Request Print</>}
                 </button>
               )}
               {approvedTypes.size > 0 && (
-                <span style={{ fontSize:'10px', color:'#065F46', fontWeight:'600', display:'flex', alignItems:'center', gap:'4px' }}>
+                <span style={{ fontSize: '10px', color: '#065F46', fontWeight: '600', display: 'flex', alignItems: 'center', gap: '4px' }}>
                   <CheckCircle2 size={12} /> Permission granted by administrator.
                 </span>
               )}
               {reqSent && approvedTypes.size === 0 && (
-                <span style={{ fontSize:'10px', color:'#065F46', fontWeight:'600', display:'flex', alignItems:'center', gap:'4px' }}>
+                <span style={{ fontSize: '10px', color: '#065F46', fontWeight: '600', display: 'flex', alignItems: 'center', gap: '4px' }}>
                   <CheckCircle2 size={12} /> Request sent. Administrator has been notified.
                 </span>
               )}
@@ -1097,11 +1635,11 @@ const DemographicDashboard = ({ user }) => {
           ) : (
             <div className="tps-stats-toolbar" style={{ display: 'flex', gap: '8px', justifyContent: 'flex-end', marginTop: '8px' }}>
               <button type="button"
-                onClick={() => { if (!statsData) return; printDemographicDashboard({ totalStats, allReligions, allNationalities, allOccupations, selectedDistrict, selectedTownship, selectedWard, selectedGroup, selectedVillage }); }}
+                onClick={() => { if (!statsData) return; printDemographicDashboard({ totalStats, allReligions, allNationalities, allOccupations, selectedDistrict, selectedTownship, selectedWard, selectedGroup, selectedVillage, occViewMode }); }}
                 onMouseOver={e => { e.currentTarget.style.backgroundColor = '#FFFFFF'; e.currentTarget.style.color = '#1A1A1A'; }}
                 onMouseOut={e => { e.currentTarget.style.backgroundColor = '#1A1A1A'; e.currentTarget.style.color = '#FFFFFF'; }}
                 disabled={!statsData || loading}
-                style={{ display:'flex', alignItems:'center', gap:'6px', padding:'8px 16px', border:'1px solid #1A1A1A', backgroundColor:'#1A1A1A', color:'#FFFFFF', fontSize:'11px', fontWeight:'500', cursor: !statsData || loading ? 'not-allowed' : 'pointer', textTransform:'uppercase', letterSpacing:'0.05em', flexShrink:0, opacity: !statsData || loading ? 0.45 : 1, transition:'background-color 120ms cubic-bezier(0.23,1,0.32,1), color 120ms cubic-bezier(0.23,1,0.32,1)' }}>
+                style={{ display: 'flex', alignItems: 'center', gap: '6px', padding: '8px 16px', border: '1px solid #1A1A1A', backgroundColor: '#1A1A1A', color: '#FFFFFF', fontSize: '11px', fontWeight: '500', cursor: !statsData || loading ? 'not-allowed' : 'pointer', textTransform: 'uppercase', letterSpacing: '0.05em', flexShrink: 0, opacity: !statsData || loading ? 0.45 : 1, transition: 'background-color 120ms cubic-bezier(0.23,1,0.32,1), color 120ms cubic-bezier(0.23,1,0.32,1)' }}>
                 <Printer size={13} /> Print (Legal)
               </button>
             </div>

@@ -32,7 +32,7 @@ export function getProfileType(role, accessLevel) {
     };
   }
 
-  // 2. Central Officer & District officer (manager) (Regional Admin)
+  // 2. Central Officer, Township Admin, & District officer (manager)
   if (normalizedRole === 'regional') {
     if (normalizedLevel === 'central') {
       return {
@@ -42,6 +42,16 @@ export function getProfileType(role, accessLevel) {
         color: '#0F766E',
         bg: '#F0FDFA',
         border: '#CCFBF1'
+      };
+    }
+    if (normalizedLevel === 'township') {
+      return {
+        typicalPerson: 'Township administrator',
+        roleName: 'Township Admin',
+        accessLevel: 'Township',
+        color: '#4F46E5',
+        bg: '#EEF2FF',
+        border: '#C7D2FE'
       };
     }
     return {

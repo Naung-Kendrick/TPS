@@ -3,9 +3,11 @@ import { supabase, verifyOfficerPassword, fetchAllRows } from '../lib/supabase';
 import { escapeLike } from '../lib/querySanitize';
 import { cacheGet, cacheSet } from '../lib/offlineCache';
 import { SkeletonTable } from './Skeleton';
-import { ChevronRight, Search, Map as MapIcon, MapPin, Home, Users, User, ArrowLeft, Loader2, Printer, FileSpreadsheet, Pencil, Trash2, Check, X, Download, Layers } from 'lucide-react';
+import { ChevronRight, Search, Map as MapIcon, MapPin, Home, Users, User, ArrowLeft, Loader2, Printer, FileSpreadsheet, Pencil, Trash2, Check, X, Download, Layers, Replace } from 'lucide-react';
 import EmptyState from './EmptyState';
 import TpsScrollWrapper from './layout/TpsScrollWrapper';
+import BulkColumnEditModal, { canUserBulkEdit } from './BulkColumnEditModal';
+import BulkLocationDeleteModal, { canUserBulkDelete } from './BulkLocationDeleteModal';
 import { exportHouseholdExcel, printHouseholdPdf, exportAllExcel } from '../lib/householdPrint';
 import { buildExportFilename } from '../lib/exportFilename';
 
@@ -117,6 +119,7 @@ const Reports = ({ user }) => {
     ward: null,
     group: null,
     village: null,
+    wardVillageGroup: null,
     headName: null,
     householdNo: null
   });
@@ -174,10 +177,25 @@ const Reports = ({ user }) => {
   const [deletePinError, setDeletePinError] = useState('');
   const [deleting, setDeleting] = useState(false);
 
-  // Trigger data fetching whenever level or path changes
+  // Bulk Find & Replace modal state (authorized non-viewer roles only)
+  const canBulkEdit = canUserBulkEdit(user);
+  const canBulkDelete = canUserBulkDelete(user);
+  const [showBulkEditModal, setShowBulkEditModal] = useState(false);
+  const [showBulkDeleteModal, setShowBulkDeleteModal] = useState(false);
+  const [bulkNotice, setBulkNotice] = useState(null);
+  const [refreshTick, setRefreshTick] = useState(0);
+
+  // Auto-dismiss bulk edit success notice after 8 seconds
+  useEffect(() => {
+    if (!bulkNotice) return;
+    const timer = setTimeout(() => setBulkNotice(null), 8000);
+    return () => clearTimeout(timer);
+  }, [bulkNotice]);
+
+  // Trigger data fetching whenever level, path, or refreshTick changes
   useEffect(() => {
     fetchData();
-  }, [level, path.district, path.township, path.locationType, path.ward, path.group, path.village, path.householdNo]);
+  }, [level, path.district, path.township, path.locationType, path.ward, path.group, path.village, path.wardVillageGroup, path.householdNo, refreshTick]);
 
   // Real-time subscription for level 6 (family members)
   useEffect(() => {
@@ -187,9 +205,16 @@ const Reports = ({ user }) => {
     const resort = (arr) => [...arr].sort((a, b) =>
       (relationshipOrder[a.household_relationship] || 99) - (relationshipOrder[b.household_relationship] || 99)
     );
+    const matchesCurrentHousehold = (row) => {
+      if (!row) return false;
+      if (path.district && row.district !== path.district) return false;
+      if (path.township && row.township !== path.township) return false;
+      if (path.wardVillageGroup && row.ward_village_group !== path.wardVillageGroup) return false;
+      return true;
+    };
 
     const channel = supabase
-      .channel(`household-${path.householdNo}`)
+      .channel(`household-${path.householdNo}-${path.wardVillageGroup || ''}`)
       .on('postgres_changes', {
         event: '*',
         schema: 'public',
@@ -197,8 +222,13 @@ const Reports = ({ user }) => {
         filter: `household_no=eq.${path.householdNo}`,
       }, (payload) => {
         if (payload.eventType === 'INSERT') {
+          if (!matchesCurrentHousehold(payload.new)) return;
           setFamilyMembers(prev => resort([...prev, payload.new]));
         } else if (payload.eventType === 'UPDATE') {
+          if (!matchesCurrentHousehold(payload.new)) {
+            setFamilyMembers(prev => prev.filter(m => m.id !== payload.new.id));
+            return;
+          }
           setFamilyMembers(prev => resort(prev.map(m => m.id === payload.new.id ? payload.new : m)));
         } else if (payload.eventType === 'DELETE') {
           setFamilyMembers(prev => prev.filter(m => m.id !== payload.old.id));
@@ -207,14 +237,14 @@ const Reports = ({ user }) => {
       .subscribe();
 
     return () => { supabase.removeChannel(channel); };
-  }, [level, path.householdNo]);
+  }, [level, path.district, path.township, path.wardVillageGroup, path.householdNo]);
 
   const fetchData = async () => {
     setError(null);
     setSearch('');
 
-    // Cache key isolated per user + navigation state (v6)
-    const cacheKey = `reports_v6_${user?.id || 'anon'}_l${level}_${path.district||''}_${path.township||''}_${path.locationType||''}_${path.ward||''}_${path.group||''}_${path.village||''}_${path.householdNo||''}`;
+    // Cache key isolated per user + navigation state (v7 includes wardVillageGroup)
+    const cacheKey = `reports_v7_${user?.id || 'anon'}_l${level}_${path.district||''}_${path.township||''}_${path.locationType||''}_${path.ward||''}_${path.group||''}_${path.village||''}_${path.wardVillageGroup||''}_${path.householdNo||''}`;
 
     // Serve cached data immediately (stale-while-revalidate)
     const cached = await cacheGet(cacheKey);
@@ -274,7 +304,7 @@ const Reports = ({ user }) => {
           const data = await fetchAllRows(() => {
             let query = supabase
               .from('households')
-              .select('id, name, household_no, gender, occupation, date_of_birth')
+              .select('id, name, household_no, ward_village_group, gender, occupation, date_of_birth')
               .ilike('ward_village_group', '%' + escapeLike(path.ward.trim()) + '%')
               .ilike('household_relationship', '%ဦးစီး%')
               .order('id', { ascending: true });
@@ -329,7 +359,7 @@ const Reports = ({ user }) => {
         const data = await fetchAllRows(() => {
           let query = supabase
             .from('households')
-            .select('id, name, household_no, gender, occupation, date_of_birth')
+            .select('id, name, household_no, ward_village_group, gender, occupation, date_of_birth')
             .ilike('ward_village_group', '%' + escapeLike(path.village.trim()) + '%')
             .ilike('household_relationship', '%ဦးစီး%')
             .order('id', { ascending: true });
@@ -352,6 +382,14 @@ const Reports = ({ user }) => {
 
         if (path.district) query = query.eq('district', path.district);
         if (path.township) query = query.eq('township', path.township);
+        if (path.wardVillageGroup) {
+          query = query.eq('ward_village_group', path.wardVillageGroup);
+        } else if (path.locationType === 'ward' && path.ward) {
+          query = query.ilike('ward_village_group', '%' + escapeLike(path.ward.trim()) + '%');
+        } else if (path.locationType === 'group') {
+          if (path.group) query = query.ilike('ward_village_group', '%' + escapeLike(path.group.trim()) + '%');
+          if (path.village) query = query.ilike('ward_village_group', '%' + escapeLike(path.village.trim()) + '%');
+        }
 
         const { data, error } = await query;
         if (error) throw error;
@@ -416,12 +454,14 @@ const Reports = ({ user }) => {
       
       // When changing village (only applies to group path): reset household
       if (newLevel <= 5 && newPath.locationType === 'group') {
+        newPath.wardVillageGroup = null;
         newPath.householdNo = null;
         newPath.headName = null;
       }
       
       // When navigating BACK from level 6 (family members): reset household
       if (newLevel < 6) {
+        newPath.wardVillageGroup = null;
         newPath.householdNo = null;
         newPath.headName = null;
       }
@@ -436,7 +476,7 @@ const Reports = ({ user }) => {
     const newPath = { ...path };
     
     // Reset states based on target level
-    if (targetLevel < 6) { newPath.householdNo = null; newPath.headName = null; }
+    if (targetLevel < 6) { newPath.wardVillageGroup = null; newPath.householdNo = null; newPath.headName = null; }
     if (targetLevel < 5 && newPath.locationType === 'group') newPath.village = null;
     if (targetLevel < 4) {
       // Jumping back to township level or above: clear location selection entirely
@@ -552,13 +592,17 @@ const Reports = ({ user }) => {
       const order = [];
       for (const row of data) {
         const hn = row.household_no || 'UNKNOWN';
-        if (!householdsMap.has(hn)) {
-          householdsMap.set(hn, []);
-          order.push(hn);
+        const key = `${row.district || ''}\u0001${row.township || ''}\u0001${row.ward_village_group || ''}\u0001${hn}`;
+        if (!householdsMap.has(key)) {
+          householdsMap.set(key, { hn, rows: [] });
+          order.push(key);
         }
-        householdsMap.get(hn).push(row);
+        householdsMap.get(key).rows.push(row);
       }
-      const nested = order.map(hn => buildNestedHousehold(hn, householdsMap.get(hn)));
+      const nested = order.map(key => {
+        const entry = householdsMap.get(key);
+        return buildNestedHousehold(entry.hn, entry.rows);
+      });
 
       const sanitize = (str) => String(str || '').trim().replace(/[\/\\:*?"<>|]/g, '').replace(/\s+/g, '_') || null;
       const today = new Date().toISOString().split('T')[0];
@@ -761,6 +805,92 @@ const Reports = ({ user }) => {
     }
   };
 
+  const handleBulkEditSuccess = (result) => {
+    if (result?.column === 'ward_village_group' && result.oldValue && result.oldValue !== '__BLANK__') {
+      const nextVal = result.newValue || '';
+      const isMultiToken = /[,၊]/.test(nextVal);
+      const pathContainsOld =
+        path.ward === result.oldValue ||
+        path.group === result.oldValue ||
+        path.village === result.oldValue;
+      const wvgContainsOld =
+        Boolean(path.wardVillageGroup) &&
+        path.wardVillageGroup
+          .split(/[,၊]/)
+          .map((p) => p.trim())
+          .includes(result.oldValue);
+
+      if ((pathContainsOld && isMultiToken) || wvgContainsOld) {
+        setPath((prev) => ({
+          ...prev,
+          locationType: null,
+          ward: null,
+          group: null,
+          village: null,
+          wardVillageGroup: null,
+          headName: null,
+          householdNo: null,
+        }));
+        if (path.district && path.township) {
+          setLevel(3);
+        }
+      } else if (pathContainsOld) {
+        setPath((prev) => ({
+          ...prev,
+          ward: prev.ward === result.oldValue ? nextVal : prev.ward,
+          group: prev.group === result.oldValue ? nextVal : prev.group,
+          village: prev.village === result.oldValue ? nextVal : prev.village,
+        }));
+      }
+    }
+
+    const rows = Number(result?.affectedRows ?? 0).toLocaleString();
+    const hhs = Number(result?.affectedHouseholds ?? 0).toLocaleString();
+    setBulkNotice({
+      message: `Bulk update complete: ${rows} record${result?.affectedRows === 1 ? '' : 's'} across ${hhs} household${result?.affectedHouseholds === 1 ? '' : 's'} updated.`,
+      detail: `${result?.oldValue === '__BLANK__' ? '(Blank / Empty)' : result?.oldValue} → ${result?.newValue ?? '(Blank / NULL)'}`,
+    });
+    setRefreshTick((n) => n + 1);
+  };
+
+  const handleBulkDeleteSuccess = (result) => {
+    const deletedName = result?.locationName || '';
+    const deletedTouchesPath =
+      deletedName &&
+      (path.ward === deletedName ||
+        path.group === deletedName ||
+        path.village === deletedName ||
+        (path.wardVillageGroup &&
+          path.wardVillageGroup
+            .split(/[,၊]/)
+            .map((p) => p.trim())
+            .includes(deletedName)));
+
+    if (deletedTouchesPath) {
+      setPath((prev) => ({
+        ...prev,
+        locationType: null,
+        ward: null,
+        group: null,
+        village: null,
+        wardVillageGroup: null,
+        headName: null,
+        householdNo: null,
+      }));
+      if (path.district && path.township) {
+        setLevel(3);
+      }
+    }
+
+    const rows = Number(result?.affectedRows ?? 0).toLocaleString();
+    const hhs = Number(result?.affectedHouseholds ?? 0).toLocaleString();
+    setBulkNotice({
+      message: `Bulk delete complete: ${rows} record${result?.affectedRows === 1 ? '' : 's'} across ${hhs} household${result?.affectedHouseholds === 1 ? '' : 's'} deleted.`,
+      detail: `${result?.township || ''}${result?.locationName ? ` › ${result.locationName}` : ''}`,
+    });
+    setRefreshTick((n) => n + 1);
+  };
+
   const filteredData = dataList.filter(item => {
     const matches = item.name?.toLowerCase().includes(search.toLowerCase()) || 
                     item.household_no?.toLowerCase().includes(search.toLowerCase());
@@ -801,6 +931,54 @@ const Reports = ({ user }) => {
             </p>
           </div>
           <div className="flex flex-col sm:flex-row items-center gap-2 w-full sm:w-auto">
+            {canBulkEdit && (
+              <button
+                type="button"
+                onClick={() => setShowBulkEditModal(true)}
+                className="flex items-center justify-center gap-2 hover:bg-[#333333] transition-colors w-full sm:w-auto"
+                style={{
+                  padding: '8px 16px',
+                  height: '34px',
+                  backgroundColor: '#1A1A1A',
+                  color: '#FFFFFF',
+                  fontSize: '11px',
+                  fontWeight: '500',
+                  border: '1px solid #1A1A1A',
+                  borderRadius: '0px',
+                  cursor: 'pointer',
+                  textTransform: 'uppercase',
+                  letterSpacing: '0.05em',
+                  boxSizing: 'border-box'
+                }}
+              >
+                <Replace size={12} />
+                Bulk Edit Column
+              </button>
+            )}
+            {canBulkDelete && (
+              <button
+                type="button"
+                onClick={() => setShowBulkDeleteModal(true)}
+                className="flex items-center justify-center gap-2 hover:bg-red-700 hover:text-white transition-colors w-full sm:w-auto"
+                style={{
+                  padding: '8px 16px',
+                  height: '34px',
+                  backgroundColor: '#FFFFFF',
+                  color: '#B91C1C',
+                  fontSize: '11px',
+                  fontWeight: '500',
+                  border: '1px solid #B91C1C',
+                  borderRadius: '0px',
+                  cursor: 'pointer',
+                  textTransform: 'uppercase',
+                  letterSpacing: '0.05em',
+                  boxSizing: 'border-box'
+                }}
+              >
+                <Trash2 size={12} />
+                Delete Location
+              </button>
+            )}
             <button
               type="button"
               onClick={exportAllExcelData}
@@ -903,6 +1081,30 @@ const Reports = ({ user }) => {
           )}
         </div>
       </div>
+
+      {bulkNotice && (
+        <div
+          role="status"
+          className="flex items-start justify-between gap-3 px-4 py-3 border border-emerald-300 bg-emerald-50 text-emerald-950 text-xs"
+          style={{ fontFamily: "Inter, 'Pyidaungsu', sans-serif" }}
+        >
+          <div className="flex items-start gap-2">
+            <Check size={15} className="text-emerald-700 shrink-0 mt-0.5" />
+            <div>
+              <div className="font-semibold">{bulkNotice.message}</div>
+              {bulkNotice.detail && <div className="text-[11px] text-emerald-800 mt-0.5">{bulkNotice.detail}</div>}
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setBulkNotice(null)}
+            aria-label="Dismiss notification"
+            className="p-0.5 text-emerald-700 hover:text-emerald-950"
+          >
+            <X size={14} />
+          </button>
+        </div>
+      )}
 
       {error && (
         <div className="mb-8">
@@ -1053,9 +1255,9 @@ const Reports = ({ user }) => {
                               <button
                                 onClick={() => {
                                   if (navigatingId) return;
-                                  handleNavigateStep(6, { headName: head.name, householdNo: head.household_no }, `h-${head.household_no}`);
+                                  handleNavigateStep(6, { headName: head.name, householdNo: head.household_no, wardVillageGroup: head.ward_village_group || null }, `h-${head.id}`);
                                 }}
-                                disabled={navigatingId === `h-${head.household_no}`}
+                                disabled={navigatingId === `h-${head.id}`}
                                 className="inline-flex items-center gap-1 hover:bg-[#1A1A1A] hover:text-white transition-colors disabled:opacity-50"
                                 style={{
                                   padding: '4px 10px',
@@ -1148,9 +1350,9 @@ const Reports = ({ user }) => {
                             <button
                               onClick={() => {
                                 if (navigatingId) return;
-                                handleNavigateStep(6, { headName: head.name, householdNo: head.household_no }, `h5-${head.household_no}`);
+                                handleNavigateStep(6, { headName: head.name, householdNo: head.household_no, wardVillageGroup: head.ward_village_group || null }, `h5-${head.id}`);
                               }}
-                              disabled={navigatingId === `h5-${head.household_no}`}
+                              disabled={navigatingId === `h5-${head.id}`}
                               className="inline-flex items-center gap-1 hover:bg-[#1A1A1A] hover:text-white transition-colors disabled:opacity-50"
                               style={{
                                 padding: '4px 10px',
@@ -1457,6 +1659,31 @@ const Reports = ({ user }) => {
           </>
         )}
       </div>
+
+      {canBulkEdit && (
+        <BulkColumnEditModal
+          isOpen={showBulkEditModal}
+          user={user}
+          initialDistrict={path.district || (districtFilter?.length === 1 ? districtFilter[0] : '')}
+          initialTownship={path.township || (townshipFilter?.length === 1 ? townshipFilter[0] : '')}
+          initialLocationFilter={path.village || path.ward || path.group || ''}
+          onClose={() => setShowBulkEditModal(false)}
+          onSuccess={handleBulkEditSuccess}
+        />
+      )}
+
+      {canBulkDelete && (
+        <BulkLocationDeleteModal
+          isOpen={showBulkDeleteModal}
+          user={user}
+          initialDistrict={path.district || (districtFilter?.length === 1 ? districtFilter[0] : '')}
+          initialTownship={path.township || (townshipFilter?.length === 1 ? townshipFilter[0] : '')}
+          initialLocationKind={path.village ? 'village' : path.ward ? 'ward' : path.group ? 'group' : ''}
+          initialLocationName={path.village || path.ward || path.group || ''}
+          onClose={() => setShowBulkDeleteModal(false)}
+          onSuccess={handleBulkDeleteSuccess}
+        />
+      )}
     </div>
   );
 };

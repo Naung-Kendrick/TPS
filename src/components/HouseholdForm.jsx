@@ -2,7 +2,6 @@ import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { Pencil, Trash2, ChevronDown } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { enqueue } from '../lib/retryQueue';
-import { escapeLike } from '../lib/querySanitize';
 import { getSecureItem, setSecureItem, removeSecureItem } from '../lib/secureStorage';
 import EditHouseholdModal from './EditHouseholdModal';
 import {
@@ -377,13 +376,16 @@ const HouseholdForm = ({ user }) => {
       return;
     }
     try {
-      const normalizedHn = escapeLike(normalizeHouseholdNo(householdNo));
+      const formattedHn = formatHouseholdNo(normalizeWhitespace(householdNo));
       let query = supabase
         .from('households')
         .select('*')
-        .ilike('household_no', `%${normalizedHn}%`);
-      if (townshipFilter) query = query.in('township', townshipFilter);
+        .eq('household_no', formattedHn);
+      if (formData.district) query = query.eq('district', formData.district);
       else if (districtFilter) query = query.in('district', districtFilter);
+      if (formData.township) query = query.eq('township', formData.township);
+      else if (townshipFilter) query = query.in('township', townshipFilter);
+      if (formData.ward_village_group) query = query.eq('ward_village_group', formData.ward_village_group);
       const { data, error } = await query.order('created_at', { ascending: true });
         
       if (!error && data) {
@@ -392,7 +394,7 @@ const HouseholdForm = ({ user }) => {
     } catch (err) {
       console.error(err);
     }
-  }, [townshipFilter, districtFilter]);
+  }, [townshipFilter, districtFilter, formData.district, formData.township, formData.ward_village_group]);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -454,13 +456,16 @@ const HouseholdForm = ({ user }) => {
     if (!val) return;
     
     try {
-      const normalizedHn = escapeLike(normalizeHouseholdNo(val));
+      const formattedHn = formatHouseholdNo(normalizeWhitespace(val));
       let query = supabase
         .from('households')
         .select('house_no, ward_village_group, township, district, resident_status, religious, nationality')
-        .ilike('household_no', `%${normalizedHn}%`);
-      if (townshipFilter) query = query.in('township', townshipFilter);
+        .eq('household_no', formattedHn);
+      if (formData.district) query = query.eq('district', formData.district);
       else if (districtFilter) query = query.in('district', districtFilter);
+      if (formData.township) query = query.eq('township', formData.township);
+      else if (townshipFilter) query = query.in('township', townshipFilter);
+      if (formData.ward_village_group) query = query.eq('ward_village_group', formData.ward_village_group);
       const { data, error: fetchError } = await query
         .limit(1)
         .single();
@@ -482,7 +487,7 @@ const HouseholdForm = ({ user }) => {
     } catch (err) {
       // Ignore normal 'no rows returned' errors
     }
-  }, [formData.household_no]);
+  }, [formData.household_no, formData.district, formData.township, formData.ward_village_group, townshipFilter, districtFilter]);
 
   const handleHouseholdNoBlur = useCallback(() => {
     if (!formData.household_no) {

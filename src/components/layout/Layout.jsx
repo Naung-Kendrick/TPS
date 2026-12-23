@@ -12,7 +12,6 @@ const PAGE_ORDER = [
   '/demographics',
   '/registration',
   '/central-database',
-  '/notifications-requests',
 ];
 
 const Layout = ({ user, onLogout }) => {

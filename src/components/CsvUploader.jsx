@@ -1,8 +1,24 @@
 import React, { useState, useRef } from 'react';
 import Papa from 'papaparse';
-import { parseExcelToHeaderObjects } from '../lib/excelParser';
-import { supabase } from '../lib/supabase';
-import { pushNotification, NOTIF_TYPES } from '../lib/notifications';
+import { parseExcelWithMeta } from '../lib/excelParser';
+import { processData } from '../lib/hdc/tpsValidation';
+import { cleanText, KEY_TO_CANONICAL_HEADER } from '../lib/hdc/myanmarTextUtils';
+import {
+  normalizeOccupation,
+  normalizePreviousIdForExport,
+  normalizeTaangLandId as hdcNormalizeTaangLandId,
+  normalizeDateOfBirth as hdcNormalizeDateOfBirth,
+} from '../lib/hdc/fieldValidators';
+import { supabase, fetchAllRows } from '../lib/supabase';
+import { invalidateHouseholdReadCaches } from '../lib/offlineCache';
+import {
+  buildHouseholdNoLookupValues,
+  buildSmartCardLookupValues,
+  chunkArray,
+  partitionUploadRows,
+} from '../lib/uploadDedupe';
+import PreUploadReviewModal from './PreUploadReviewModal';
+import UploadBatchHistory from './UploadBatchHistory';
 import { AlertCircle, X, CheckCircle2, Upload, FileSpreadsheet, Loader2, FileJson, Table, FolderUp } from 'lucide-react';
 import {
   normalizeWhitespace,
@@ -189,7 +205,77 @@ const isAuthError = (err) => {
   );
 };
 
-// Shared: run validation + Supabase upsert for a flat array of parsed rows
+const buildUploadBatchLabel = (entries) => {
+  if (!entries || entries.length === 0) return 'household_upload';
+  if (entries.length === 1) {
+    return String(entries[0].displayName || entries[0].file?.name || 'household_upload').trim().slice(0, 255);
+  }
+  const firstRel = String(entries[0].displayName || '');
+  const topFolder = firstRel.includes('/') ? firstRel.split('/')[0] : '';
+  const raw = topFolder
+    ? `${topFolder} (${entries.length} files)`
+    : `${entries.length} files: ${entries.slice(0, 3).map((e) => e.displayName).join(', ')}`;
+  return raw.trim().slice(0, 255);
+};
+
+// Chunked, RLS-scoped duplicate lookup selecting only minimal matching columns.
+// Uses fetchAllRows() so chunks with >1,000 members never truncate at PostgREST's default cap.
+const fetchExistingMatchingHouseholds = async (processedData, setProgress) => {
+  const uniqueTownships = [...new Set(processedData.map((r) => String(r.township || '').trim()).filter(Boolean))];
+  const householdNoChunks = chunkArray(buildHouseholdNoLookupValues(processedData), 150);
+  const smartCardChunks = chunkArray(buildSmartCardLookupValues(processedData), 150);
+  const totalSteps = householdNoChunks.length + smartCardChunks.length;
+
+  const existingRows = [];
+  let completedSteps = 0;
+
+  if (uniqueTownships.length > 0) {
+    for (const chunk of householdNoChunks) {
+      completedSteps += 1;
+      if (setProgress && totalSteps > 0) {
+        setProgress({
+          current: completedSteps,
+          total: totalSteps,
+          stage: `Checking existing database records... (${completedSteps}/${totalSteps})`,
+          unit: 'Batch',
+        });
+      }
+      const rows = await fetchAllRows(() =>
+        supabase
+          .from('households')
+          .select('id, township, household_no, name, date_of_birth, taang_land_id_no')
+          .in('township', uniqueTownships)
+          .in('household_no', chunk)
+          .order('id')
+      );
+      existingRows.push(...rows);
+    }
+  }
+
+  for (const chunk of smartCardChunks) {
+    completedSteps += 1;
+    if (setProgress && totalSteps > 0) {
+      setProgress({
+        current: completedSteps,
+        total: totalSteps,
+        stage: `Checking existing Smart Card IDs... (${completedSteps}/${totalSteps})`,
+        unit: 'Batch',
+      });
+    }
+    const rows = await fetchAllRows(() =>
+      supabase
+        .from('households')
+        .select('id, township, household_no, name, date_of_birth, taang_land_id_no')
+        .in('taang_land_id_no', chunk)
+        .order('id')
+    );
+    existingRows.push(...rows);
+  }
+
+  return existingRows;
+};
+
+// Shared: run validation + DB duplicate check + pre-upload review + batch-tracked insert of new rows only
 const processAndUpload = async (
   formattedData,
   setValidationErrors,
@@ -200,9 +286,11 @@ const processAndUpload = async (
   onUploadSuccess,
   resetInputs,
   setProgress,
-  showUploadConfirm,
+  showUploadReview,
   user = null,
-  fileCount = 1
+  fileCount = 1,
+  fileLabel = 'household_upload',
+  onBatchHistoryChange = null
 ) => {
   if (formattedData.length > MAX_UPLOAD_ROWS) {
     throw new Error(`Upload exceeds maximum allowed ${MAX_UPLOAD_ROWS.toLocaleString()} rows per upload. Please split into smaller files or folders.`);
@@ -229,23 +317,27 @@ const processAndUpload = async (
     };
     processedData.push(processedRow);
     
-    // Validate required fields + unified Rule.md checks
+    // Validate required fields + unified Rule.md checks (HDC-verified .xlsx/.csv rows already passed full HDC verification)
     const missingFields = [];
-    if (!parsedRow.name || parsedRow.name.trim() === '') missingFields.push('Name');
-    if (!parsedRow.household_no || parsedRow.household_no.trim() === '' || parsedRow.household_no === 'UNKNOWN-1') missingFields.push('Household No.');
-    if (!parsedRow.date_of_birth || parsedRow.date_of_birth.trim() === '') missingFields.push('Date of Birth');
-    if (!parsedRow.ward_village_group || parsedRow.ward_village_group.trim() === '') missingFields.push('Ward/Village/Group');
-    if (!parsedRow.township || parsedRow.township.trim() === '') missingFields.push('Township');
-    if (!parsedRow.district || parsedRow.district.trim() === '') missingFields.push('District');
-    if (!parsedRow.gender || parsedRow.gender.trim() === '') missingFields.push('Gender');
-    if (!parsedRow.household_relationship || parsedRow.household_relationship.trim() === '') missingFields.push('Household Relationship');
+    let spellingIssues = [];
 
-    const spellingIssues = collectHouseholdMemberIssues(parsedRow, {
-      checkZawgyi: false,
-      checkSpelling: false,
-    });
+    if (!parsedRow._hdcVerified) {
+      if (!parsedRow.name || parsedRow.name.trim() === '') missingFields.push('Name');
+      if (!parsedRow.household_no || parsedRow.household_no.trim() === '' || parsedRow.household_no === 'UNKNOWN-1') missingFields.push('Household No.');
+      if (!parsedRow.date_of_birth || parsedRow.date_of_birth.trim() === '') missingFields.push('Date of Birth');
+      if (!parsedRow.ward_village_group || parsedRow.ward_village_group.trim() === '') missingFields.push('Ward/Village/Group');
+      if (!parsedRow.township || parsedRow.township.trim() === '') missingFields.push('Township');
+      if (!parsedRow.district || parsedRow.district.trim() === '') missingFields.push('District');
+      if (!parsedRow.gender || parsedRow.gender.trim() === '') missingFields.push('Gender');
+      if (!parsedRow.household_relationship || parsedRow.household_relationship.trim() === '') missingFields.push('Household Relationship');
 
-    // Geographic scope enforcement matching account permissions
+      spellingIssues = collectHouseholdMemberIssues(parsedRow, {
+        checkZawgyi: false,
+        checkSpelling: false,
+      });
+    }
+
+    // Geographic scope enforcement matching account permissions (always enforced for all file types)
     if (townshipFilter && (!parsedRow.township || !townshipFilter.includes(parsedRow.township))) {
       spellingIssues.push(`မြို့နယ်ခွင့်ပြုချက် မရှိပါ (Unauthorized township "${parsedRow.township || '-'}" for your account)`);
     } else if (districtFilter && (!parsedRow.district || !districtFilter.includes(parsedRow.district))) {
@@ -273,9 +365,47 @@ const processAndUpload = async (
     return;
   }
 
-  // ── Confirmation Gate: pause and ask user YES / NO before touching the DB ──
-  const confirmed = await showUploadConfirm(processedData.length, fileCount);
-  if (!confirmed) {
+  // Verify/refresh Supabase JWT before querying DB for existing duplicates (fail closed if expired)
+  const preCheckSession = await ensureActiveSession();
+  if (!preCheckSession) {
+    setErrorMsg('Your login session has expired. Please refresh or sign in again before uploading.');
+    playUploadFailureSound();
+    setLoading(false);
+    setProgress({ current: 0, total: 0, stage: '', unit: 'Row' });
+    resetInputs();
+    return;
+  }
+
+  // ── Database Duplicate Check ("Skip Existing / Insert New Only") ──
+  let existingDbRows = [];
+  try {
+    existingDbRows = await fetchExistingMatchingHouseholds(processedData, setProgress);
+  } catch (dedupeErr) {
+    console.error('[processAndUpload] Duplicate check failed:', dedupeErr);
+    setErrorMsg(
+      isAuthError(dedupeErr)
+        ? 'Authentication / Access Error while checking existing records. Please sign out and sign in again.'
+        : `Could not verify existing database records (${dedupeErr?.message || 'Unknown error'}). Upload cancelled to prevent duplicate inserts.`
+    );
+    playUploadFailureSound();
+    setLoading(false);
+    setProgress({ current: 0, total: 0, stage: '', unit: 'Row' });
+    resetInputs();
+    return;
+  }
+
+  const { newRowsToInsert, skippedExistingRows } = partitionUploadRows(processedData, existingDbRows);
+  const skippedCount = skippedExistingRows.length;
+
+  // ── Pre-Upload Review & Quick Rename Gate: pause before touching the DB ──
+  const reviewedRows = await showUploadReview({
+    newRows: newRowsToInsert,
+    skippedRows: skippedExistingRows,
+    totalInFile: processedData.length,
+    fileCount,
+    fileLabel,
+  });
+  if (!reviewedRows || reviewedRows.length === 0) {
     setLoading(false);
     setProgress({ current: 0, total: 0, stage: '', unit: 'Row' });
     resetInputs();
@@ -285,7 +415,7 @@ const processAndUpload = async (
   let successCount = 0;
   let dbErrors = [];
 
-  // Verify/refresh Supabase JWT before inserting so expired sessions never fail silently as anon (401)
+  // Re-verify Supabase JWT after review modal in case user took several minutes reviewing
   const activeSession = await ensureActiveSession();
   if (!activeSession) {
     setErrorMsg('Your login session has expired. Please refresh or sign in again before uploading.');
@@ -296,14 +426,48 @@ const processAndUpload = async (
     return;
   }
 
-  // Prepare rows for insertion: strip non-column metadata fields and omit empty submission_date
+  // Create tracked upload_batches record BEFORE inserting rows (fail closed if batch creation fails)
+  const uniqueDistricts = [...new Set(reviewedRows.map((r) => (r.district || '').trim()).filter(Boolean))];
+  const uniqueTownships = [...new Set(reviewedRows.map((r) => (r.township || '').trim()).filter(Boolean))];
+  const safeFileName = (String(fileLabel || 'household_upload').trim() || 'household_upload').slice(0, 255);
+  const batchDistrict = uniqueDistricts.length === 1 ? uniqueDistricts[0] : null;
+  const batchTownship = uniqueTownships.length === 1 ? uniqueTownships[0] : null;
+  const uploadedByName = user?.username || user?.profile?.username || user?.email || 'Officer';
+
+  const { data: batchRow, error: batchCreateErr } = await supabase
+    .from('upload_batches')
+    .insert([{
+      file_name: safeFileName,
+      district: batchDistrict,
+      township: batchTownship,
+      row_count: 0,
+      uploaded_by: activeSession.user?.id || user?.id,
+      uploaded_by_name: uploadedByName,
+    }])
+    .select('id')
+    .single();
+
+  if (batchCreateErr || !batchRow?.id) {
+    console.error('[processAndUpload] Failed to create upload_batches record:', batchCreateErr);
+    setErrorMsg(`Could not create upload batch record: ${batchCreateErr?.message || 'Unknown error'}. No records were uploaded.`);
+    playUploadFailureSound();
+    setLoading(false);
+    setProgress({ current: 0, total: 0, stage: '', unit: 'Row' });
+    resetInputs();
+    return;
+  }
+
+  const uploadBatchId = batchRow.id;
+
+  // Prepare rows for insertion: strip non-column metadata fields, attach upload_batch_id, omit empty submission_date
   const rowsToInsert = [];
   const insertSourceIndex = []; // maps batch index → original row index for error reporting
-  for (let i = 0; i < processedData.length; i++) {
-    const cleanRow = { ...processedData[i] };
+  for (let i = 0; i < reviewedRows.length; i++) {
+    const cleanRow = { ...reviewedRows[i], upload_batch_id: uploadBatchId };
     delete cleanRow.address;
     delete cleanRow._sourceFile;
     delete cleanRow._sourceRow;
+    delete cleanRow._hdcVerified;
     if (!cleanRow.submission_date || String(cleanRow.submission_date).trim() === '') {
       delete cleanRow.submission_date;
     }
@@ -342,7 +506,7 @@ const processAndUpload = async (
         const { error: rowErr } = await supabase.from('households').insert(batch[j]);
         if (rowErr) {
           const originalIdx = insertSourceIndex[i + j];
-          const srcRow = processedData[originalIdx];
+          const srcRow = reviewedRows[originalIdx];
           const srcPrefix = srcRow?._sourceFile ? `${srcRow._sourceFile} ` : '';
           dbErrors.push(`${srcPrefix}Row ${srcRow?._sourceRow ?? (originalIdx + 2)}: ${rowErr.message}`);
         } else {
@@ -352,10 +516,35 @@ const processAndUpload = async (
     }
   }
 
+  // Finalize upload batch record: update row_count, or mark empty 0-row batch rolled_back via RPC
+  // (upload_batches intentionally has no DELETE grant for authenticated roles to keep audit history immutable)
+  if (successCount > 0) {
+    const { error: batchUpdateErr } = await supabase
+      .from('upload_batches')
+      .update({ row_count: successCount })
+      .eq('id', uploadBatchId);
+    if (batchUpdateErr) {
+      console.warn('[processAndUpload] Failed to update upload_batches.row_count:', batchUpdateErr);
+    }
+    await invalidateHouseholdReadCaches();
+  } else {
+    try {
+      await supabase.rpc('rollback_upload_batch', {
+        p_batch_id: uploadBatchId,
+        p_reason: 'Empty upload batch: 0 rows inserted',
+        p_dry_run: false,
+      });
+    } catch (cleanupErr) {
+      console.warn('[processAndUpload] Failed to retire empty upload batch:', cleanupErr);
+    }
+  }
+  if (onBatchHistoryChange) onBatchHistoryChange();
+
   const parts = [];
   if (fileCount > 1) parts.push(`${fileCount} files processed`);
-  if (successCount > 0) parts.push(`✓ Inserted ${successCount} new records`);
-  if (dbErrors.length > 0) parts.push(`${dbErrors.length} DB errors`);
+  if (successCount > 0) parts.push(`Uploaded ${successCount.toLocaleString()} new record${successCount !== 1 ? 's' : ''}`);
+  if (skippedCount > 0) parts.push(`Skipped ${skippedCount.toLocaleString()} existing record${skippedCount !== 1 ? 's' : ''}`);
+  if (dbErrors.length > 0) parts.push(`${dbErrors.length} DB error${dbErrors.length !== 1 ? 's' : ''}`);
   const msg = parts.join(' | ') || 'No changes made.';
 
   if (dbErrors.length > 0 && successCount === 0) {
@@ -369,11 +558,6 @@ const processAndUpload = async (
     }
     if (successCount > 0) {
       playUploadSuccessSound();
-      pushNotification({
-        type: NOTIF_TYPES.UPLOAD,
-        title: 'Upload Complete',
-        message: msg,
-      });
     }
   }
   if (onUploadSuccess && successCount > 0) onUploadSuccess();
@@ -398,33 +582,50 @@ const CsvUploader = ({ onUploadSuccess, user }) => {
     if (folderInputRef.current) folderInputRef.current.value = '';
   };
 
-  // ── Upload Confirmation Modal state ──
-  const [showConfirmModal, setShowConfirmModal] = useState(false);
-  const [confirmRecordCount, setConfirmRecordCount] = useState(0);
-  const [confirmFileCount, setConfirmFileCount] = useState(1);
-  const confirmResolverRef = useRef(null); // holds the Promise resolve fn
+  // ── Pre-Upload Review & Quick Rename Modal state ──
+  const [showReviewModal, setShowReviewModal] = useState(false);
+  const [reviewRows, setReviewRows] = useState([]);
+  const [reviewSkippedRows, setReviewSkippedRows] = useState([]);
+  const [reviewTotalInFile, setReviewTotalInFile] = useState(0);
+  const [reviewFileCount, setReviewFileCount] = useState(1);
+  const [reviewFileLabel, setReviewFileLabel] = useState('');
+  const [batchRefreshTick, setBatchRefreshTick] = useState(0);
+  const reviewResolverRef = useRef(null);
 
-  // Call this to pause execution and wait for user YES/NO.
-  // Returns a Promise<boolean> that resolves when the user clicks a button.
-  const showUploadConfirm = (recordCount, fileCount = 1) => {
-    setConfirmRecordCount(recordCount);
-    setConfirmFileCount(fileCount);
-    setShowConfirmModal(true);
+  const showUploadReview = ({
+    newRows = [],
+    skippedRows = [],
+    totalInFile = 0,
+    fileCount = 1,
+    fileLabel = 'household_upload',
+  }) => {
+    setReviewRows(newRows);
+    setReviewSkippedRows(skippedRows);
+    setReviewTotalInFile(totalInFile);
+    setReviewFileCount(fileCount);
+    setReviewFileLabel(fileLabel);
+    setShowReviewModal(true);
     return new Promise((resolve) => {
-      confirmResolverRef.current = resolve;
+      reviewResolverRef.current = resolve;
     });
   };
 
-  const handleConfirmYes = () => {
-    setShowConfirmModal(false);
-    if (confirmResolverRef.current) confirmResolverRef.current(true);
-    confirmResolverRef.current = null;
+  const handleReviewConfirm = (updatedRows) => {
+    setShowReviewModal(false);
+    setReviewRows([]);
+    setReviewSkippedRows([]);
+    setReviewTotalInFile(0);
+    if (reviewResolverRef.current) reviewResolverRef.current(updatedRows);
+    reviewResolverRef.current = null;
   };
 
-  const handleConfirmNo = () => {
-    setShowConfirmModal(false);
-    if (confirmResolverRef.current) confirmResolverRef.current(false);
-    confirmResolverRef.current = null;
+  const handleReviewCancel = () => {
+    setShowReviewModal(false);
+    setReviewRows([]);
+    setReviewSkippedRows([]);
+    setReviewTotalInFile(0);
+    if (reviewResolverRef.current) reviewResolverRef.current(null);
+    reviewResolverRef.current = null;
   };
 
   // Per-file JSON parser — returns formattedData with source file/row metadata
@@ -518,110 +719,160 @@ const CsvUploader = ({ onUploadSuccess, user }) => {
     return formattedData;
   };
 
-  // Shared tabular row parser (CSV or Excel) — forward-fill state is strictly isolated per file.
-  const parseTabularRows = async (rows, displayName, showRowProgress = true) => {
-    const activeRows = (rows || []).filter(row => {
-      if (!row) return false;
-      return Object.values(row).some(val => val !== undefined && val !== null && String(val).trim() !== '');
+  // Shared HDC tabular verification engine (Excel .xlsx & CSV)
+  // Enforces all HDC Rule.md checks: single visible sheet, no hidden sheets, no merged cells,
+  // no Excel formula errors, required/duplicate headers, strict Unicode/Zawgyi, dictionaries,
+  // ID/DOB cross-validation, cross-row head/sequence/duplicate checks, age/gender logic,
+  // 3-layer occupation spell-check, and Official Ta'ang Gazetteer.
+  const verifyTabularWithHdc = (rawMatrix, meta, displayName) => {
+    const res = processData(rawMatrix, meta);
+    const hdcErrors = [];
+
+    if (res.hasMultipleSheets) {
+      hdcErrors.push({
+        fileName: displayName,
+        rowNumber: '-',
+        name: 'Workbook Structure',
+        missingFields: null,
+        spellingIssues: [
+          `Excel ဖိုင်တွင် Sheet တစ်ခုတည်းသာ ပါဝင်ရမည် — Sheet (${res.sheetNames.length}) ခု တွေ့ရှိပါသည်: ${res.sheetNames.join(', ')} (Workbook must contain only 1 sheet)`,
+        ],
+      });
+    }
+
+    if (res.hasHiddenSheets) {
+      hdcErrors.push({
+        fileName: displayName,
+        rowNumber: '-',
+        name: 'Workbook Structure',
+        missingFields: null,
+        spellingIssues: [
+          `ဖျောက်ထားသော Hidden Sheet များ လုံးဝမပါရ — တွေ့ရှိသော Hidden Sheet: ${res.hiddenSheets.join(', ')} (Hidden sheets are not allowed)`,
+        ],
+      });
+    }
+
+    if (res.hasMergedCells) {
+      const sample = res.mergedCellRanges.slice(0, 8).join(', ');
+      const extra = res.mergedCellRanges.length > 8 ? ` (+${res.mergedCellRanges.length - 8} more)` : '';
+      hdcErrors.push({
+        fileName: displayName,
+        rowNumber: '-',
+        name: 'Merged Cells',
+        missingFields: null,
+        spellingIssues: [
+          `Excel တွင် Merge Cells များ လုံးဝမပါရ — တွေ့ရှိသောနေရာများ: ${sample}${extra} (Please unmerge all cells)`,
+        ],
+      });
+    }
+
+    if (res.headerAnalysis?.missingStandardHeaders?.length > 0) {
+      const missingNames = res.headerAnalysis.missingStandardHeaders.map((k) => KEY_TO_CANONICAL_HEADER[k] || k);
+      hdcErrors.push({
+        fileName: displayName,
+        rowNumber: 1,
+        name: 'Header Row',
+        missingFields: missingNames.join(', '),
+        spellingIssues: ['လိုအပ်သော စံခေါင်းစဉ် (Required standard column headers) များ မပြည့်စုံပါ'],
+      });
+    }
+
+    if (res.headerAnalysis?.duplicateHeaders?.length > 0) {
+      const dupDesc = res.headerAnalysis.duplicateHeaders
+        .map((d) => `${KEY_TO_CANONICAL_HEADER[d.key] || d.key} (${d.headers.join(' / ')})`)
+        .join(', ');
+      hdcErrors.push({
+        fileName: displayName,
+        rowNumber: 1,
+        name: 'Header Row',
+        missingFields: null,
+        spellingIssues: [`တူညီသော ခေါင်းစဉ် (Duplicate column headers) ထပ်နေပါသည်: ${dupDesc}`],
+      });
+    }
+
+    for (const err of res.errors || []) {
+      const issues = (err.spellingIssues || []).map((s) =>
+        s.field ? `${s.field}${s.value ? ` ("${s.value}")` : ''}: ${s.issue}` : s.issue
+      );
+      hdcErrors.push({
+        fileName: displayName,
+        rowNumber: err.rowNumber === 0 ? '-' : err.rowNumber,
+        name: err.data?.name || (err.rowNumber === 0 ? 'File Integrity Check' : 'No Name Provided'),
+        missingFields: err.missingFields && err.missingFields.length > 0 ? err.missingFields.join(', ') : null,
+        spellingIssues: issues.length > 0 ? issues : null,
+      });
+    }
+
+    if (!res.isValid || hdcErrors.length > 0) {
+      return { rows: [], errors: hdcErrors };
+    }
+
+    const mappedRows = (res.validRows || []).map((row) => {
+      const wardValue = normalizeCommaList(cleanText(row.ward_village_group)).replace(
+        /ရပ်ကွက်\s*\(\s*([၀-၉]+(?:\s*[-/]\s*[\u1000-\u1021၀-၉]+)?)\s*\)/g,
+        (_, inner) => `ရပ်ကွက်(${inner.replace(/\s+/g, '')})`
+      );
+      const wardTypes = getWardVillageGroupTypes(wardValue);
+      const rawTlid = cleanText(row.taang_land_id_no);
+      const rawTlidLower = rawTlid.toLowerCase();
+      const normalizedTlid =
+        !rawTlid || rawTlid === '-' || rawTlid === '—' || rawTlidLower === 'n/a' || rawTlidLower === 'na' || rawTlid === 'မရှိ'
+          ? ''
+          : hdcNormalizeTaangLandId(rawTlid);
+      const rawSub = cleanText(row.submission_date);
+      const normalizedSub = !rawSub || rawSub === '-' ? '' : hdcNormalizeDateOfBirth(rawSub);
+      const cleanedHouseNo = cleanHouseNo(cleanText(row.house_no));
+      const townshipVal = cleanText(row.township);
+      const districtVal = cleanText(row.district);
+
+      return {
+        household_no: formatHouseholdNo(cleanText(row.household_no)),
+        name: cleanText(row.name),
+        date_of_birth: hdcNormalizeDateOfBirth(cleanText(row.date_of_birth)),
+        gender: normalizeGender(cleanText(row.gender)),
+        fathers_name: cleanText(row.fathers_name),
+        mothers_name: cleanText(row.mothers_name),
+        household_relationship: cleanText(row.household_relationship),
+        occupation: normalizeOccupation(cleanText(row.occupation)),
+        previous_id_no: normalizePreviousIdForExport(cleanText(row.previous_id_no)),
+        taang_land_id_no: normalizedTlid,
+        nationality: cleanText(row.nationality),
+        resident_status: cleanText(row.resident_status),
+        religious: cleanText(row.religious),
+        house_no: cleanedHouseNo,
+        ward_village_group: wardValue,
+        ward_village_group_type: wardTypes,
+        township: townshipVal,
+        district: districtVal,
+        submission_date: normalizedSub,
+        address: `${cleanedHouseNo}, ${wardValue}, ${townshipVal}, ${districtVal}`,
+        _sourceFile: displayName,
+        _sourceRow: row.rowNumber,
+        _hdcVerified: true,
+      };
     });
 
-    const totalRows = activeRows.length;
-    if (totalRows === 0) {
-      throw new Error('File has no data rows or is formatted incorrectly.');
-    }
-
-    let currentHouseholdNo = '';
-    let currentWard = '';
-    let currentTownship = '';
-    let currentDistrict = '';
-
-    const formattedData = [];
-    const BATCH_SIZE = 50;
-
-    if (showRowProgress) {
-      setProgress({ current: 0, total: totalRows, stage: 'Reading and validating rows...', unit: 'Row' });
-    }
-
-    for (let i = 0; i < totalRows; i += BATCH_SIZE) {
-      const batch = activeRows.slice(i, i + BATCH_SIZE);
-
-      const batchResults = batch.map((row, batchIndex) => {
-        const index = i + batchIndex;
-        const rawHn       = normalizeWhitespace(row['Household No.']);
-        const rawWard     = normalizeWhitespace(row['Ward / Village / Group']);
-        const rawTownship = normalizeWhitespace(row['Township']);
-        const rawDistrict = normalizeWhitespace(row['District']);
-
-        if (rawHn !== '') currentHouseholdNo = formatHouseholdNo(rawHn);
-        else if (index === 0 && rawHn === '') currentHouseholdNo = 'UNKNOWN-1';
-
-        if (rawWard !== '')     currentWard     = rawWard;
-        if (rawTownship !== '') currentTownship = autoCorrectTownship(rawTownship);
-        if (rawDistrict !== '') currentDistrict = autoCorrectDistrict(rawDistrict);
-
-        const cell = (key) => normalizeWhitespace(row[key]);
-
-        let wardValue = normalizeCommaList(currentWard);
-        wardValue = wardValue
-          .split(', ')
-          .map(seg => autoCorrectWardVillageGroup(seg))
-          .join(', ');
-
-        const wardTypes = getWardVillageGroupTypes(wardValue);
-
-        return {
-          household_no: currentHouseholdNo,
-          name: cell('Name'),
-          date_of_birth: normalizeDateOfBirth(cell('Date of birth')),
-          gender: normalizeGender(cell('Gender')),
-          fathers_name: cell("Father's Name"),
-          mothers_name: cell("Mother's Name"),
-          household_relationship: cell('Household Relationship'),
-          occupation: cell('Occupation'),
-          previous_id_no: normalizePreviousId(normalizeWhitespace(getPreviousIdRawValue(row))),
-          taang_land_id_no: normalizeTaangLandId(cell("Ta'ang Land ID No.")),
-          nationality: cell('Nationality'),
-          resident_status: cell('Resident Status'),
-          religious: cell('Religious'),
-          house_no: cleanHouseNo(cell('House NO.')),
-          ward_village_group: wardValue,
-          ward_village_group_type: wardTypes,
-          township: currentTownship,
-          district: currentDistrict,
-          submission_date: cell('Submission Date'),
-          address: `${cleanHouseNo(cell('House NO.'))}, ${wardValue}, ${currentTownship}, ${currentDistrict}`,
-          _sourceFile: displayName,
-          _sourceRow: index + 2, // Excel row offset
-        };
-      });
-
-      formattedData.push(...batchResults);
-
-      if (showRowProgress) {
-        const processed = Math.min(i + BATCH_SIZE, totalRows);
-        setProgress({ current: processed, total: totalRows, stage: `Processing rows... ${processed}/${totalRows}`, unit: 'Row' });
-      }
-
-      if (i + BATCH_SIZE < totalRows) {
-        await new Promise(resolve => setTimeout(resolve, 0));
-      }
-    }
-
-    return formattedData;
+    return { rows: mappedRows, errors: [] };
   };
 
-  // CSV file parser — Promise wrapper around PapaParse UTF-8 streaming parser
+  // CSV file parser — parses UTF-8 matrix via PapaParse and runs full HDC verification
   const parseCsvFile = (file, displayName, showRowProgress = true) =>
     new Promise((resolve, reject) => {
+      if (showRowProgress) {
+        setProgress({ current: 0, total: 1, stage: 'Reading and verifying CSV with HDC rules...', unit: 'File' });
+      }
       Papa.parse(file, {
-        header: true,
-        skipEmptyLines: 'greedy',
+        header: false,
+        skipEmptyLines: false,
         encoding: 'UTF-8',
-        transformHeader: (header) => header.trim().replace(/\s+/g, ' '),
-        complete: async (results) => {
+        complete: (results) => {
           try {
-            const rows = await parseTabularRows(results.data, displayName, showRowProgress);
-            resolve(rows);
+            const verified = verifyTabularWithHdc(
+              results.data || [],
+              { sheetNames: ['CSV'], hiddenSheets: [], merges: [], formulaErrors: [] },
+              displayName
+            );
+            resolve(verified);
           } catch (err) {
             reject(err);
           }
@@ -632,11 +883,17 @@ const CsvUploader = ({ onUploadSuccess, user }) => {
       });
     });
 
-  // Excel file parser — reads .xlsx via ExcelJS (blocks .xls and multi-sheet workbooks)
+  // Excel file parser — reads .xlsx via ExcelJS with full HDC structural & formula-error checks
   const parseExcelFile = async (file, displayName, showRowProgress = true) => {
-    const rows = await parseExcelToHeaderObjects(file);
-    if (rows.length === 0) throw new Error('Excel file has no data rows.');
-    return parseTabularRows(rows, displayName, showRowProgress);
+    if (showRowProgress) {
+      setProgress({ current: 0, total: 1, stage: 'Reading and verifying Excel (.xlsx) with HDC rules...', unit: 'File' });
+    }
+    const { jsonData, sheetNames, hiddenSheets, merges, formulaErrors } = await parseExcelWithMeta(file);
+    return verifyTabularWithHdc(
+      jsonData,
+      { sheetNames, hiddenSheets, merges, formulaErrors },
+      displayName
+    );
   };
 
   // Unified entry point for single file, multi-file, and folder uploads (picker or drag-and-drop)
@@ -731,9 +988,19 @@ const CsvUploader = ({ onUploadSuccess, user }) => {
           if (lower.endsWith('.json')) {
             fileRows = await parseJsonFile(file, isMultiFile ? displayName : null);
           } else if (lower.endsWith('.xlsx')) {
-            fileRows = await parseExcelFile(file, isMultiFile ? displayName : null, !isMultiFile);
+            const verified = await parseExcelFile(file, isMultiFile ? displayName : null, !isMultiFile);
+            if (verified.errors.length > 0) {
+              fileParseErrors.push(...verified.errors);
+              continue;
+            }
+            fileRows = verified.rows;
           } else if (lower.endsWith('.csv')) {
-            fileRows = await parseCsvFile(file, isMultiFile ? displayName : null, !isMultiFile);
+            const verified = await parseCsvFile(file, isMultiFile ? displayName : null, !isMultiFile);
+            if (verified.errors.length > 0) {
+              fileParseErrors.push(...verified.errors);
+              continue;
+            }
+            fileRows = verified.rows;
           }
 
           if (combinedRows.length + fileRows.length > MAX_UPLOAD_ROWS) {
@@ -779,9 +1046,11 @@ const CsvUploader = ({ onUploadSuccess, user }) => {
         onUploadSuccess,
         resetInputs,
         setProgress,
-        showUploadConfirm,
+        showUploadReview,
         user,
-        supportedEntries.length
+        supportedEntries.length,
+        buildUploadBatchLabel(supportedEntries),
+        () => setBatchRefreshTick((n) => n + 1)
       );
     } catch (err) {
       console.error('Upload error:', err);
@@ -853,6 +1122,7 @@ const CsvUploader = ({ onUploadSuccess, user }) => {
   const hasFileNamesInErrors = validationErrors.some((err) => Boolean(err.fileName));
 
   return (
+    <div>
     <div className="bg-white border border-gray-200">
       <div className="px-6 xl:px-8 py-4 border-b border-gray-200 flex flex-wrap items-center justify-between gap-3">
         <h3 className="text-xs font-semibold text-gray-900 flex items-center gap-2 uppercase letter-spacing-0.05">
@@ -1070,117 +1340,27 @@ const CsvUploader = ({ onUploadSuccess, user }) => {
         </div>
       )}
 
-      {/* UPLOAD CONFIRMATION MODAL */}
-      {showConfirmModal && (
-        <div className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4">
-          <div className="bg-white w-full flex flex-col border border-[#E5E7EB]" style={{ borderRadius: '0px', maxWidth: '380px' }}>
+      {/* PRE-UPLOAD REVIEW & QUICK RENAME MODAL */}
+      <PreUploadReviewModal
+        isOpen={showReviewModal}
+        initialRows={reviewRows}
+        skippedRows={reviewSkippedRows}
+        totalInFile={reviewTotalInFile}
+        fileCount={reviewFileCount}
+        fileLabel={reviewFileLabel}
+        onCancel={handleReviewCancel}
+        onConfirm={handleReviewConfirm}
+      />
 
-            {/* Header */}
-            <div className="flex items-center gap-2 px-4 py-3 border-b border-[#E5E7EB]" style={{ backgroundColor: '#FAFAFA' }}>
-              <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#1A1A1A" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}><path d="M12 22c5.523 0 10-4.477 10-10S17.523 2 12 2 2 6.477 2 12s4.477 10 10 10z"/><path d="M12 8v4"/><path d="M12 16h.01"/></svg>
-              <span className="text-xs font-bold uppercase" style={{ color: '#1A1A1A', letterSpacing: '0.08em' }}>Confirm Database Save</span>
-            </div>
+    </div>
 
-            {/* Body */}
-            <div className="px-4 py-4">
-              {/* Compact count row */}
-              <div
-                className="flex items-center justify-between px-4 py-3 mb-3"
-                style={{ backgroundColor: '#FAFAFA', border: '1px solid #E5E7EB' }}
-              >
-                <span className="text-xs font-semibold uppercase" style={{ color: '#737373', letterSpacing: '0.08em' }}>
-                  Records to Save
-                </span>
-                <span
-                  className="font-black"
-                  style={{ fontSize: '1.5rem', color: '#1A1A1A', letterSpacing: '-0.02em', lineHeight: 1, fontFamily: 'JetBrains Mono, monospace' }}
-                >
-                  {confirmRecordCount.toLocaleString()}
-                </span>
-              </div>
-
-              {confirmFileCount > 1 && (
-                <div
-                  className="flex items-center justify-between px-4 py-2 mb-3"
-                  style={{ backgroundColor: '#FAFAFA', border: '1px solid #E5E7EB' }}
-                >
-                  <span className="text-xs font-semibold uppercase" style={{ color: '#737373', letterSpacing: '0.08em' }}>
-                    Files Ready
-                  </span>
-                  <span
-                    className="font-bold text-sm"
-                    style={{ color: '#1A1A1A', fontFamily: 'JetBrains Mono, monospace' }}
-                  >
-                    {confirmFileCount.toLocaleString()}
-                  </span>
-                </div>
-              )}
-
-              <p className="text-xs" style={{ color: '#737373' }}>
-                All validation checks passed. Confirm saving{' '}
-                <span className="font-bold" style={{ color: '#1A1A1A' }}>
-                  {confirmRecordCount.toLocaleString()} record{confirmRecordCount !== 1 ? 's' : ''}
-                </span>
-                {confirmFileCount > 1 ? (
-                  <>
-                    {' '}from{' '}
-                    <span className="font-bold" style={{ color: '#1A1A1A' }}>
-                      {confirmFileCount.toLocaleString()} files
-                    </span>
-                  </>
-                ) : null}{' '}
-                to the database?
-              </p>
-            </div>
-
-            {/* Footer — NO / YES side by side */}
-            <div className="px-4 pb-4 flex gap-2">
-              <button
-                onClick={handleConfirmNo}
-                className="hover:bg-[#F3F4F6] transition-colors"
-                style={{
-                  flex: 1,
-                  padding: '9px 0',
-                  backgroundColor: '#FFFFFF',
-                  color: '#1A1A1A',
-                  fontSize: '11px',
-                  fontWeight: '700',
-                  border: '1px solid #E5E7EB',
-                  borderRadius: '0px',
-                  cursor: 'pointer',
-                  textTransform: 'uppercase',
-                  letterSpacing: '0.06em',
-                  whiteSpace: 'nowrap',
-                }}
-              >
-                ✕ No, Cancel
-              </button>
-              <button
-                onClick={handleConfirmYes}
-                className="hover:bg-[#737373] transition-colors"
-                style={{
-                  flex: 1.6,
-                  padding: '9px 0',
-                  backgroundColor: '#1A1A1A',
-                  color: '#FFFFFF',
-                  fontSize: '11px',
-                  fontWeight: '700',
-                  border: '1px solid #1A1A1A',
-                  borderRadius: '0px',
-                  cursor: 'pointer',
-                  textTransform: 'uppercase',
-                  letterSpacing: '0.06em',
-                  whiteSpace: 'nowrap',
-                }}
-              >
-                ✓ Yes, Save to Database
-              </button>
-            </div>
-
-          </div>
-        </div>
-      )}
-
+    <UploadBatchHistory
+      user={user}
+      refreshTick={batchRefreshTick}
+      onRollbackSuccess={() => {
+        if (onUploadSuccess) onUploadSuccess();
+      }}
+    />
     </div>
   );
 };

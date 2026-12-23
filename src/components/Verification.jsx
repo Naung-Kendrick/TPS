@@ -56,6 +56,7 @@ const Verification = ({ user }) => {
   const [hasSearched, setHasSearched] = useState(false);
   const [verifyError, setVerifyError] = useState(null);
 
+  const [expandedRowId, setExpandedRowId] = useState(null);
   const [expandedHouseholdNo, setExpandedHouseholdNo] = useState(null);
   const [familyMembers, setFamilyMembers] = useState([]);
   const [familyLoading, setFamilyLoading] = useState(false);
@@ -98,6 +99,7 @@ const Verification = ({ user }) => {
     });
     setResults(null);
     setHasSearched(false);
+    setExpandedRowId(null);
     setExpandedHouseholdNo(null);
     setFamilyMembers([]);
     setVerifyError(null);
@@ -106,6 +108,7 @@ const Verification = ({ user }) => {
   const handleVerify = async (e) => {
     e.preventDefault();
     setHasSearched(true);
+    setExpandedRowId(null);
     setExpandedHouseholdNo(null);
     setFamilyMembers([]);
     
@@ -172,23 +175,28 @@ const Verification = ({ user }) => {
   const handlePrintPdf = printHouseholdPdf;
 
 
-  const handleViewFamily = async (householdNo) => {
-    if (expandedHouseholdNo === householdNo) {
+  const handleViewFamily = async (person) => {
+    if (expandedRowId === person.id) {
+      setExpandedRowId(null);
       setExpandedHouseholdNo(null);
       setFamilyMembers([]);
       return;
     }
 
-    setExpandedHouseholdNo(householdNo);
+    setExpandedRowId(person.id);
+    setExpandedHouseholdNo(person.household_no);
     setFamilyLoading(true);
 
     try {
       let famQuery = supabase
         .from('households')
         .select('*')
-        .eq('household_no', householdNo);
-      if (townshipFilter) famQuery = famQuery.in('township', townshipFilter);
+        .eq('household_no', person.household_no);
+      if (person.district) famQuery = famQuery.eq('district', person.district);
       else if (districtFilter) famQuery = famQuery.in('district', districtFilter);
+      if (person.township) famQuery = famQuery.eq('township', person.township);
+      else if (townshipFilter) famQuery = famQuery.in('township', townshipFilter);
+      if (person.ward_village_group) famQuery = famQuery.eq('ward_village_group', person.ward_village_group);
       const { data, error } = await famQuery;
 
       if (error) throw error;
@@ -486,7 +494,7 @@ const Verification = ({ user }) => {
                               opacity: 0,
                               animation: `tps-page-in 200ms cubic-bezier(0.23,1,0.32,1) ${Math.min(index * 40, 200)}ms both`,
                             }}
-                            className={`border-b border-gray-100 hover:bg-gray-50 transition-colors ${expandedHouseholdNo === person.household_no ? 'bg-gray-50' : ''}`}>
+                            className={`border-b border-gray-100 hover:bg-gray-50 transition-colors ${expandedRowId === person.id ? 'bg-gray-50' : ''}`}>
                             <td className="px-4 py-3 text-gray-500 font-mono">{index + 1}</td>
                             <td className="px-4 py-3 font-semibold text-gray-900 font-mono">{highlight(person.household_no, formData.household_no)}</td>
                             <td className="px-4 py-3 font-medium text-gray-900">{highlight(person.name, formData.name)}</td>
@@ -508,20 +516,20 @@ const Verification = ({ user }) => {
                             <td className="px-4 py-3 text-gray-700 font-mono">{person.submission_date || person.created_at?.split('T')[0] || '-'}</td>
                             <td className="px-4 py-3 text-center sticky right-0 bg-white border-l border-gray-200">
                               <button
-                                onClick={() => handleViewFamily(person.household_no)}
+                                onClick={() => handleViewFamily(person)}
                                 className={`inline-flex items-center gap-1 px-3 py-1 border text-xs font-medium transition-[background-color,color,border-color] duration-100 ${
-                                  expandedHouseholdNo === person.household_no
+                                  expandedRowId === person.id
                                     ? 'bg-gray-900 text-white border-transparent'
                                     : 'bg-white text-gray-900 border-gray-900'
                                 }`}
                               >
-                                {expandedHouseholdNo === person.household_no ? 'CLOSE' : 'VIEW FAMILY'}
+                                {expandedRowId === person.id ? 'CLOSE' : 'VIEW FAMILY'}
                               </button>
                             </td>
                           </tr>
                           
                           {/* INLINE FAMILY RECORDS PANEL */}
-                          {expandedHouseholdNo === person.household_no && (
+                          {expandedRowId === person.id && (
                             <tr>
                               <td colSpan="20" className="p-0 bg-gray-50 border-b border-gray-200">
                                 <div className="tps-panel-enter p-6">
@@ -531,7 +539,7 @@ const Verification = ({ user }) => {
                                         Family Records - Household: {expandedHouseholdNo}
                                       </h3>
                                       <button
-                                        onClick={() => { setExpandedHouseholdNo(null); setFamilyMembers([]); }}
+                                        onClick={() => { setExpandedRowId(null); setExpandedHouseholdNo(null); setFamilyMembers([]); }}
                                         className="text-gray-500 hover:text-gray-900 transition-colors"
                                       >
                                         <X size={14} />

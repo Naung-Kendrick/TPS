@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { supabase, fetchAllRows } from '../lib/supabase';
 import { escapeLike } from '../lib/querySanitize';
-import { Users, User, Home, Search, BarChart2, Printer, FileSpreadsheet, Send, CheckCircle2, ChevronDown, CreditCard } from 'lucide-react';
+import { Users, User, Home, Search, BarChart2, Printer, FileSpreadsheet, Send, CheckCircle2, ChevronDown, CreditCard, Calendar } from 'lucide-react';
 import EmptyState from './EmptyState';
 import { printStatistics, exportStatisticsExcel } from '../lib/statisticsPrint';
 
@@ -49,7 +49,11 @@ const StatCard = ({ label, value, icon: Icon, color = '#1A1A1A', textColor }) =>
 );
 
 // ─── Cache helpers ────────────────────────────────────────
-const CACHE_VERSION = 'v3';
+const CACHE_VERSION = 'v5';
+const SEMIANNUAL_OPTIONS = [
+  { value: 'H1', label: 'H1 — ပထမ ၆ လပတ် (Jan – Jun)' },
+  { value: 'H2', label: 'H2 — ဒုတိယ ၆ လပတ် (Jul – Dec)' },
+];
 const CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutes
 
 // ─── Custom Responsive Dropdown Selector ─────────────────────
@@ -70,7 +74,10 @@ const CustomLocationSelect = ({ value, onChange, options, placeholder, disabled 
     };
   }, [open]);
 
-  const selectedLabel = value || placeholder;
+  const matchedOption = (options || []).find((o) => (typeof o === 'object' ? o.value === value : o === value));
+  const selectedLabel = matchedOption
+    ? (typeof matchedOption === 'object' ? matchedOption.label : matchedOption)
+    : (value || placeholder);
 
   return (
     <div ref={ref} style={{ position: 'relative', width: '100%' }}>
@@ -133,11 +140,13 @@ const CustomLocationSelect = ({ value, onChange, options, placeholder, disabled 
             {placeholder}
           </div>
           {options.map(opt => {
-            const isSelected = value === opt;
+            const optVal = typeof opt === 'object' ? opt.value : opt;
+            const optLbl = typeof opt === 'object' ? opt.label : opt;
+            const isSelected = value === optVal;
             return (
               <div
-                key={opt}
-                onClick={() => { onChange(opt); setOpen(false); }}
+                key={optVal}
+                onClick={() => { onChange(optVal); setOpen(false); }}
                 style={{
                   padding: '8px 12px',
                   fontSize: '11px',
@@ -148,7 +157,7 @@ const CustomLocationSelect = ({ value, onChange, options, placeholder, disabled 
                   borderBottom: '1px solid #F9FAFB',
                 }}
               >
-                {opt}
+                {optLbl}
               </div>
             );
           })}
@@ -178,6 +187,7 @@ const PopulationStatistics = ({ user }) => {
   const [groups, setGroups] = useState([]);
   const [filteredVillages, setFilteredVillages] = useState([]);
   const [townshipLocations, setTownshipLocations] = useState([]);
+  const [availableYears, setAvailableYears] = useState([]);
 
   // Selected filters
   const [selectedDistrict, setSelectedDistrict] = useState('');
@@ -185,6 +195,8 @@ const PopulationStatistics = ({ user }) => {
   const [selectedWard, setSelectedWard] = useState('');
   const [selectedVillage, setSelectedVillage] = useState('');
   const [selectedGroup, setSelectedGroup] = useState('');
+  const [selectedYear, setSelectedYear] = useState('');
+  const [selectedHalf, setSelectedHalf] = useState('');
 
   const [isMobile, setIsMobile] = useState(() => typeof window !== 'undefined' && window.innerWidth < 640);
   useEffect(() => {
@@ -387,13 +399,24 @@ const PopulationStatistics = ({ user }) => {
     try { sessionStorage.removeItem(userCacheKey); } catch {}
   };
 
+  // ─── Fetch distinct submission years from RPC ────────────
+  const loadSubmissionYears = async () => {
+    try {
+      const { data, error } = await supabase.rpc('stats_submission_years');
+      if (error) throw error;
+      setAvailableYears((data || []).map(r => String(r.year)));
+    } catch (err) {
+      console.error('Failed to load submission years:', err);
+    }
+  };
+
   // ─── Main stats fetch via RPC ───────────────────────────
   const loadStats = useCallback(async (forceRefresh = false) => {
     setLoading(true);
     setError(null);
 
     // Build cache key from current filters
-    const cacheKey = `${selectedDistrict || 'all'}_${selectedTownship || 'all'}_${selectedWard || 'all'}_${selectedVillage || 'all'}_${selectedGroup || 'all'}`;
+    const cacheKey = `${selectedDistrict || 'all'}_${selectedTownship || 'all'}_${selectedWard || 'all'}_${selectedVillage || 'all'}_${selectedGroup || 'all'}_${selectedYear || 'all'}_${selectedHalf || 'all'}`;
 
     // Try cache first (skip if force refresh)
     if (!forceRefresh) {
@@ -411,7 +434,9 @@ const PopulationStatistics = ({ user }) => {
         p_township: selectedTownship || null,
         p_ward: selectedWard || null,
         p_village: selectedVillage || null,
-        p_group: selectedGroup || null
+        p_group: selectedGroup || null,
+        p_year: selectedYear ? parseInt(selectedYear, 10) : null,
+        p_half: selectedHalf || null,
       });
       if (error) throw error;
 
@@ -422,11 +447,12 @@ const PopulationStatistics = ({ user }) => {
     } finally {
       setLoading(false);
     }
-  }, [selectedDistrict, selectedTownship, selectedWard, selectedVillage, selectedGroup, userCacheKey]);
+  }, [selectedDistrict, selectedTownship, selectedWard, selectedVillage, selectedGroup, selectedYear, selectedHalf, userCacheKey]);
 
-  // Initial load: districts and stats
+  // Initial load: districts, submission years, and stats
   useEffect(() => {
     loadDistricts();
+    loadSubmissionYears();
     loadStats();
   }, []);
 
@@ -635,7 +661,7 @@ const PopulationStatistics = ({ user }) => {
           </p>
         </div>
         <button
-          onClick={() => { clearUserCache(); loadDistricts(); loadStats(true); }}
+          onClick={() => { clearUserCache(); loadDistricts(); loadSubmissionYears(); loadStats(true); }}
           className="w-full sm:w-auto flex items-center justify-center gap-1.5"
           style={{ fontSize: '11px', border: '1px solid #E5E7EB', background: 'none', color: '#737373', padding: '6px 14px', cursor: 'pointer', textTransform: 'uppercase', letterSpacing: '0.05em', flexShrink: 0, marginTop: '4px' }}
           title="Fetch latest data from database"
@@ -721,13 +747,63 @@ const PopulationStatistics = ({ user }) => {
           </div>
         </div>
 
+        {/* Submission Date Filters: Year & Semiannual (6-month) */}
+        <div style={{ marginTop: '16px', paddingTop: '16px', borderTop: '1px solid #F3F4F6' }}>
+          <div style={{ fontSize: '10px', fontWeight: '600', color: '#737373', textTransform: 'uppercase', letterSpacing: '0.06em', marginBottom: '8px', display: 'flex', alignItems: 'center', gap: '6px' }}>
+            <Calendar size={12} color="#1A1A1A" /> FILTER BY SUBMISSION DATE (YEAR / SEMIANNUAL)
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 sm:gap-4 xl:gap-5">
+            {/* Year */}
+            <div>
+              <label style={{ fontSize: '11px', fontWeight: '500', color: '#737373', display: 'block', letterSpacing: '0.02em' }}>
+                ခုနှစ် (YEAR)
+              </label>
+              <CustomLocationSelect
+                value={selectedYear}
+                onChange={(val) => {
+                  setSelectedYear(val);
+                  setPage1(1); setPage2(1);
+                  setWardPage1(1); setWardPage2(1);
+                  setVillagePage1(1); setVillagePage2(1);
+                  setGroupPage1(1); setGroupPage2(1);
+                }}
+                options={availableYears}
+                placeholder={isMobile ? "--- အားလုံး (All) ---" : "--- အားလုံး (All Years) ---"}
+                disabled={false}
+              />
+            </div>
+
+            {/* Semiannual (6 Months) */}
+            <div className="lg:col-span-2">
+              <label style={{ fontSize: '11px', fontWeight: '500', color: '#737373', display: 'block', letterSpacing: '0.02em' }}>
+                ၆ လပတ် (SEMIANNUAL)
+              </label>
+              <CustomLocationSelect
+                value={selectedHalf}
+                onChange={(val) => {
+                  setSelectedHalf(val);
+                  setPage1(1); setPage2(1);
+                  setWardPage1(1); setWardPage2(1);
+                  setVillagePage1(1); setVillagePage2(1);
+                  setGroupPage1(1); setGroupPage2(1);
+                }}
+                options={SEMIANNUAL_OPTIONS}
+                placeholder={isMobile ? "--- အားလုံး (All) ---" : "--- တစ်နှစ်လုံး (Full Year / All) ---"}
+                disabled={false}
+              />
+            </div>
+          </div>
+        </div>
+
         {/* Active filter breadcrumb */}
-        {selectedDistrict && (
+        {(selectedDistrict || selectedYear || selectedHalf) && (
           <div style={{ marginTop: '16px', display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
             <span style={{ fontSize: '11px', color: '#737373', textTransform: 'uppercase' }}>Active Filters:</span>
-            <span style={{ fontSize: '11px', border: `1px solid ${colors.forestGreen}`, padding: '2px 8px', color: colors.forestGreen, fontWeight: '500' }}>
-              {selectedDistrict}
-            </span>
+            {selectedDistrict && (
+              <span style={{ fontSize: '11px', border: `1px solid ${colors.forestGreen}`, padding: '2px 8px', color: colors.forestGreen, fontWeight: '500' }}>
+                {selectedDistrict}
+              </span>
+            )}
             {selectedTownship && (
               <span style={{ fontSize: '11px', border: `1px solid ${colors.forestGreen}`, padding: '2px 8px', color: colors.forestGreen, fontWeight: '500' }}>
                 {selectedTownship}
@@ -748,7 +824,17 @@ const PopulationStatistics = ({ user }) => {
                 {selectedVillage}
               </span>
             )}
-            <button onClick={() => { setSelectedDistrict(''); setSelectedTownship(''); setSelectedWard(''); setSelectedVillage(''); setSelectedGroup(''); }}
+            {selectedYear && (
+              <span style={{ fontSize: '11px', border: `1px solid ${colors.black}`, padding: '2px 8px', color: colors.black, fontWeight: '600', fontFamily: 'var(--font-mono)' }}>
+                Year: {selectedYear}
+              </span>
+            )}
+            {selectedHalf && (
+              <span style={{ fontSize: '11px', border: `1px solid ${colors.black}`, padding: '2px 8px', color: colors.black, fontWeight: '600' }}>
+                {selectedHalf === 'H1' ? 'H1 (Jan – Jun)' : 'H2 (Jul – Dec)'}
+              </span>
+            )}
+            <button onClick={() => { setSelectedDistrict(''); setSelectedTownship(''); setSelectedWard(''); setSelectedVillage(''); setSelectedGroup(''); setSelectedYear(''); setSelectedHalf(''); }}
               style={{ fontSize: '11px', border: `1px solid ${colors.black}`, background: 'none', color: colors.black, padding: '2px 8px', cursor: 'pointer', textTransform: 'uppercase' }}>
               Clear
             </button>
@@ -786,13 +872,13 @@ const PopulationStatistics = ({ user }) => {
             <div style={{ fontSize: '32px', fontWeight: '500', color: colors.slateGray, fontFamily: 'var(--font-mono)' }}>{toMyanmarNum(under16)}</div>
           </div>
           <div style={{ padding: '24px', border: `1px solid ${colors.slateGray}`, textAlign: 'center' }}>
-            <div style={{ fontSize: '10px', color: '#737373', fontWeight: '600', marginBottom: '4px', textTransform: 'uppercase', letterSpacing: '0.05em' }}>16 – 60</div>
-            <div style={{ fontSize: '11px', color: '#737373', marginBottom: '12px' }}>အသက် ၁၆ - ၆၀ နှစ်</div>
+            <div style={{ fontSize: '10px', color: '#737373', fontWeight: '600', marginBottom: '4px', textTransform: 'uppercase', letterSpacing: '0.05em' }}>16 – 59</div>
+            <div style={{ fontSize: '11px', color: '#737373', marginBottom: '12px' }}>အသက် ၁၆ - ၅၉ နှစ်</div>
             <div style={{ fontSize: '32px', fontWeight: '500', color: colors.slateGray, fontFamily: 'var(--font-mono)' }}>{toMyanmarNum(between16and60)}</div>
           </div>
           <div style={{ padding: '24px', border: `1px solid ${colors.earthyBrown}`, textAlign: 'center' }}>
-            <div style={{ fontSize: '10px', color: '#737373', fontWeight: '600', marginBottom: '4px', textTransform: 'uppercase', letterSpacing: '0.05em' }}>Above 60</div>
-            <div style={{ fontSize: '11px', color: '#737373', marginBottom: '12px' }}>အသက် ၆၀ နှစ်အထက်</div>
+            <div style={{ fontSize: '10px', color: '#737373', fontWeight: '600', marginBottom: '4px', textTransform: 'uppercase', letterSpacing: '0.05em' }}>60+</div>
+            <div style={{ fontSize: '11px', color: '#737373', marginBottom: '12px' }}>အသက် ၆၀+ နှစ်</div>
             <div style={{ fontSize: '32px', fontWeight: '500', color: colors.earthyBrown, fontFamily: 'var(--font-mono)' }}>{toMyanmarNum(above60)}</div>
           </div>
           {unknownAge > 0 && (
@@ -997,6 +1083,7 @@ const PopulationStatistics = ({ user }) => {
           wardStats: activeStatsForPrint,
           totalStats, allReligions, allNationalities,
           selectedDistrict, selectedTownship, selectedWard, selectedGroup, selectedVillage,
+          selectedYear, selectedHalf,
           isAtWardLevel,
           wardStatsList, villageStatsList, groupStatsList,
         };
@@ -1141,8 +1228,8 @@ const PopulationStatistics = ({ user }) => {
                       <th rowSpan={2} style={thS}>အထစ</th>
                       <th colSpan={3} style={thS}>လူဦးရေပေါင်း</th>
                       <th colSpan={3} style={thS}>၁၆ နှစ်အောက်</th>
-                      <th colSpan={3} style={thS}>၁၆ - ၆၀ နှစ်အကြား</th>
-                      <th colSpan={3} style={thS}>၆၀ နှစ်အထက်</th>
+                      <th colSpan={3} style={thS}>၁၆ - ၅၉ နှစ်အကြား</th>
+                      <th colSpan={3} style={thS}>၆၀ နှစ်နှင့်အထက် (၆၀+)</th>
                       {allReligions.length > 0 && <th colSpan={allReligions.length} style={thS}>ကိုးကွယ်သည့်ဘာသာ</th>}
                     </tr>
                     <tr>
@@ -1260,8 +1347,8 @@ const PopulationStatistics = ({ user }) => {
                           <th rowSpan={2} style={thS}>အထစ</th>
                           <th colSpan={3} style={thS}>လူဦးရေပေါင်း</th>
                           <th colSpan={3} style={thS}>၁၆ နှစ်အောက်</th>
-                          <th colSpan={3} style={thS}>၁၆ - ၆၀ နှစ်အကြား</th>
-                          <th colSpan={3} style={thS}>၆၀ နှစ်အထက်</th>
+                          <th colSpan={3} style={thS}>၁၆ - ၅၉ နှစ်အကြား</th>
+                          <th colSpan={3} style={thS}>၆၀ နှစ်နှင့်အထက် (၆၀+)</th>
                           {allReligions.length > 0 && <th colSpan={allReligions.length} style={thS}>ကိုးကွယ်သည့်ဘာသာ</th>}
                         </tr>
                         <tr>

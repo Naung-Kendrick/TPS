@@ -3,7 +3,6 @@
 const SESSION_PII_KEYS = new Set([
   'tps_household_form_draft',
   'tps_retry_queue',
-  'tps_backup_history_logs',
 ]);
 
 const SESSION_KEY_STORAGE = 'tps_session_cipher_key';
@@ -69,9 +68,9 @@ export function setSecureItem(key, data) {
     backend.setItem(key, prefix + encoded);
     // Clean up any stale legacy localStorage copy when key belongs in sessionStorage
     if (SESSION_PII_KEYS.has(key)) {
-      try { localStorage.removeItem(key); } catch (_) {}
+      try { localStorage.removeItem(key); } catch (_) { }
     }
-  } catch (_) {}
+  } catch (_) { }
 }
 
 export function getSecureItem(key) {
@@ -79,7 +78,7 @@ export function getSecureItem(key) {
     const backend = getStorageBackend(key);
     if (!backend) return null;
     if (SESSION_PII_KEYS.has(key)) {
-      try { localStorage.removeItem(key); } catch (_) {}
+      try { localStorage.removeItem(key); } catch (_) { }
     }
     const raw = backend.getItem(key);
     if (!raw) return null;
@@ -107,8 +106,8 @@ export function getSecureItem(key) {
 export function removeSecureItem(key) {
   try {
     localStorage.removeItem(key);
-  } catch (_) {}
+  } catch (_) { }
   try {
     sessionStorage.removeItem(key);
-  } catch (_) {}
+  } catch (_) { }
 }

@@ -1,9 +1,8 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { Users, UserPlus, LineChart, PieChart, Upload, ScanLine, MoreHorizontal, LogOut, CircleUserRound, UserCheck, Database, HardDrive, Bell } from 'lucide-react';
+import { UserPlus, LineChart, PieChart, Upload, ScanLine, MoreHorizontal, LogOut, CircleUserRound, UserCheck, Database } from 'lucide-react';
 import logo from '../../assets/fonts/IDTL_logo.png';
 import { getProfileType, canUploadData } from '../../lib/roleHelper';
-import { getUnreadCount } from '../../lib/notifications';
 
 const Sidebar = ({ user, onLogout }) => {
   const [moreOpen, setMoreOpen] = useState(false);
@@ -24,17 +23,6 @@ const Sidebar = ({ user, onLogout }) => {
       setNavigatingTo(null);
     }, 200);
   };
-
-  const [unreadCount, setUnreadCount] = useState(0);
-
-  useEffect(() => {
-    setUnreadCount(getUnreadCount());
-    const handleNotif = () => setUnreadCount(getUnreadCount());
-    window.addEventListener('tps:notifications', handleNotif);
-    return () => window.removeEventListener('tps:notifications', handleNotif);
-  }, []);
-
-
 
   // Close more sheet on route change (mobile)
   useEffect(() => { setMoreOpen(false); }, [location.pathname]);
@@ -65,17 +53,12 @@ const Sidebar = ({ user, onLogout }) => {
     { id: 'demographics', path: '/demographics', label: 'Demographic Dashboard', icon: PieChart },
     { id: 'registration', path: '/registration', label: 'Household Registration', icon: UserPlus },
     { id: 'central-database', path: '/central-database', label: 'Central Database', icon: Database },
-    { id: 'backup', path: '/backup', label: 'Database Backup', icon: HardDrive },
-    { id: 'users', path: '/users', label: 'User Management', icon: Users },
-    { id: 'notifications-requests', path: '/notifications-requests', label: 'Notifications & Requests', icon: Bell },
   ];
 
   // Role-based + access-level filtering
   const filteredMenuItems = menuItems.filter(item => {
-    if (item.id === 'users') return user?.role === 'system' || user?.role === 'master';
     if (item.id === 'upload') return canUploadData(user);
     if (item.id === 'central-database' || item.id === 'registration') return user?.access_level !== 'viewer' && user?.access_level !== 'sub_township';
-    if (item.id === 'backup') return (user?.role === 'system' || user?.role === 'master') && (user?.access_level || user?.profile?.access_level) === 'central';
     return true;
   });
 
@@ -275,21 +258,6 @@ const Sidebar = ({ user, onLogout }) => {
             >
               <item.icon size={14} strokeWidth={isActive ? 2 : 1.5} style={{ color: '#1A1A1A', flexShrink: 0 }} />
               <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{item.label}</span>
-              {item.id === 'notifications-requests' && unreadCount > 0 && (
-                <span style={{
-                  backgroundColor: '#DC2626',
-                  color: '#FFFFFF',
-                  fontSize: '9px',
-                  fontWeight: '700',
-                  padding: '1px 5px',
-                  borderRadius: '10px',
-                  lineHeight: 1,
-                  marginLeft: 'auto',
-                  flexShrink: 0
-                }}>
-                  {unreadCount}
-                </span>
-              )}
             </button>
           );
         })}
@@ -396,17 +364,6 @@ const Sidebar = ({ user, onLogout }) => {
         >
           <div style={{ position: 'relative', display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
             <MoreHorizontal size={20} strokeWidth={1.5} />
-            {unreadCount > 0 && (
-              <span style={{
-                position: 'absolute',
-                top: -2,
-                right: -2,
-                width: '6px',
-                height: '6px',
-                backgroundColor: '#DC2626',
-                borderRadius: '50%'
-              }} />
-            )}
           </div>
           <span style={{ fontSize: '9px', fontWeight: '400', letterSpacing: '0.03em', textTransform: 'uppercase' }}>More</span>
         </button>
@@ -451,20 +408,6 @@ const Sidebar = ({ user, onLogout }) => {
                 >
                   <item.icon size={18} strokeWidth={isActive ? 2 : 1.5} />
                   <span style={{ flex: 1 }}>{item.label}</span>
-                  {item.id === 'notifications-requests' && unreadCount > 0 && (
-                    <span style={{
-                      backgroundColor: '#DC2626',
-                      color: '#FFFFFF',
-                      fontSize: '9px',
-                      fontWeight: '700',
-                      padding: '1px 5px',
-                      borderRadius: '10px',
-                      lineHeight: 1,
-                      marginLeft: 'auto'
-                    }}>
-                      {unreadCount}
-                    </span>
-                  )}
                 </button>
               );
             })}

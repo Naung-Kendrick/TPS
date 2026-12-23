@@ -1,7 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import jsQR from 'jsqr';
 import { supabase } from '../lib/supabase';
-import { pushNotification, NOTIF_TYPES } from '../lib/notifications';
 import { escapeLike } from '../lib/querySanitize';
 import TpsScrollWrapper from './layout/TpsScrollWrapper';
 import {
@@ -193,11 +192,6 @@ const IDCardScanner = ({ user }) => {
     setVerifiedAt(new Date());
     setResult(data);
     playSuccessSound();
-    pushNotification({
-      type: NOTIF_TYPES.VERIFICATION,
-      title: 'Verification Complete',
-      message: `${data.name || 'Unknown'} · ${ref}`,
-    });
   };
 
   const handleManualSearch = (e) => {
@@ -388,8 +382,11 @@ const IDCardScanner = ({ user }) => {
       .from('households')
       .select('*')
       .eq('household_no', result.household_no);
-    if (townshipFilter) famQuery = famQuery.in('township', townshipFilter);
+    if (result.district) famQuery = famQuery.eq('district', result.district);
     else if (districtFilter) famQuery = famQuery.in('district', districtFilter);
+    if (result.township) famQuery = famQuery.eq('township', result.township);
+    else if (townshipFilter) famQuery = famQuery.in('township', townshipFilter);
+    if (result.ward_village_group) famQuery = famQuery.eq('ward_village_group', result.ward_village_group);
     const { data } = await famQuery.order('created_at', { ascending: true });
     // Sort: head first, then spouse, then children
     const order = { 'ဦးစီး': 1, 'ဇနီး': 2, 'ခင်ပွန်း': 2, 'သား': 3, 'သမီး': 3 };

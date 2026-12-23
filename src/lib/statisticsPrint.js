@@ -3,6 +3,7 @@ import taangFlag from '../assets/taang_flag.jpg';
 import taangLogo from '../assets/fonts/IDTL_logo.png';
 import { openPrintPreview } from './printWindowHelper';
 import { sanitizeSpreadsheetCell } from './exportSanitize';
+import { groupOccupationsByCategory } from './occupationCategories';
 
 const safeHtml = (v) => {
   if (v === null || v === undefined || v === '') return '';
@@ -83,6 +84,7 @@ const buildSmartCardSummary = (totalStats = {}, allNationalities = []) => {
 export const exportStatisticsExcel = async ({
   groupLabel, wardStats, totalStats, allReligions, allNationalities,
   selectedDistrict, selectedTownship, selectedWard, selectedGroup, selectedVillage,
+  selectedYear, selectedHalf,
   isAtWardLevel, wardStatsList, villageStatsList, groupStatsList,
 }) => {
   const now = new Date();
@@ -94,9 +96,15 @@ export const exportStatisticsExcel = async ({
   if (selectedWard)     parts.push(selectedWard);
   if (selectedGroup)    parts.push(selectedGroup);
   if (selectedVillage)  parts.push(selectedVillage);
-  const filterLine = parts.length > 0 ? parts.join(' / ') : 'All Districts';
+  const periodParts = [];
+  if (selectedYear) periodParts.push(String(selectedYear));
+  if (selectedHalf) periodParts.push(selectedHalf === 'H1' ? 'H1 (Jan-Jun)' : 'H2 (Jul-Dec)');
+  const locationLine = parts.length > 0 ? parts.join(' / ') : 'All Districts';
+  const filterLine = periodParts.length > 0 ? `${locationLine} | Period: ${periodParts.join(' ')}` : locationLine;
 
-  const suffix = selectedVillage || selectedGroup || selectedWard || selectedTownship || selectedDistrict || 'All';
+  const baseSuffix = selectedVillage || selectedGroup || selectedWard || selectedTownship || selectedDistrict || 'All';
+  const periodSuffix = [selectedYear, selectedHalf].filter(Boolean).join('_');
+  const suffix = periodSuffix ? `${baseSuffix}_${periodSuffix}` : baseSuffix;
   const filename = `TPS_Statistics_${suffix.replace(/[^a-zA-Z0-9_\u1000-\u109F]/g, '_')}_${now.getFullYear()}${String(now.getMonth()+1).padStart(2,'0')}${String(now.getDate()).padStart(2,'0')}.xlsx`;
 
   const levelSuffix = selectedTownship
@@ -194,8 +202,8 @@ export const exportStatisticsExcel = async ({
     r1.getCell(3).value = 'အထစ';
     r1.getCell(4).value = 'လူဦးရေပေါင်း';
     r1.getCell(7).value = '၁၆ နှစ်အောက်';
-    r1.getCell(10).value = '၁၆ - ၆၀ နှစ်';
-    r1.getCell(13).value = '၆၀ နှစ်အထက်';
+    r1.getCell(10).value = '၁၆ - ၅၉ နှစ်';
+    r1.getCell(13).value = '၆၀+ နှစ်';
     if (displayReligions.length > 0) {
       r1.getCell(16).value = 'ကိုးကွယ်သည့်ဘာသာ';
     }
@@ -596,6 +604,7 @@ export const exportStatisticsExcel = async ({
 export const printStatistics = ({
   groupLabel, wardStats, totalStats, allReligions, allNationalities,
   selectedDistrict, selectedTownship, selectedWard, selectedGroup, selectedVillage,
+  selectedYear, selectedHalf,
   isAtWardLevel, wardStatsList, villageStatsList, groupStatsList,
 }) => {
   const flagUrl  = new URL(taangFlag,  window.location.href).href;
@@ -609,7 +618,11 @@ export const printStatistics = ({
   if (selectedWard)     parts.push(selectedWard);
   if (selectedGroup)    parts.push(selectedGroup);
   if (selectedVillage)  parts.push(selectedVillage);
-  const filterLine = parts.length > 0 ? parts.join(' / ') : 'All Districts';
+  const periodParts = [];
+  if (selectedYear) periodParts.push(String(selectedYear));
+  if (selectedHalf) periodParts.push(selectedHalf === 'H1' ? 'H1 (Jan–Jun)' : 'H2 (Jul–Dec)');
+  const locationLine = parts.length > 0 ? parts.join(' / ') : 'All Districts';
+  const filterLine = periodParts.length > 0 ? `${locationLine} | Period: ${periodParts.join(' ')}` : locationLine;
 
   const levelSuffix = selectedTownship
     ? '(WARD / GROUP / VILLAGE)'
@@ -635,8 +648,8 @@ export const printStatistics = ({
         <th rowspan="2">အထစ</th>
         <th colspan="3" class="group-header">လူဦးရေပေါင်း</th>
         <th colspan="3" class="group-header">၁၆ နှစ်အောက်</th>
-        <th colspan="3" class="group-header">၁၆ - ၆၀ နှစ်</th>
-        <th colspan="3" class="group-header">၆၀ နှစ်အထက်</th>
+        <th colspan="3" class="group-header">၁၆ - ၅၉ နှစ်</th>
+        <th colspan="3" class="group-header">၆၀+ နှစ်</th>
         ${allReligions.length > 0 ? `<th colspan="${allReligions.length}" class="group-header">ကိုးကွယ်သည့်ဘာသာ</th>` : ''}
       </tr>
       <tr>
@@ -721,8 +734,8 @@ export const printStatistics = ({
           <th rowspan="2">အထစ</th>
           <th colspan="3" class="group-header">လူဦးရေပေါင်း</th>
           <th colspan="3" class="group-header">၁၆ နှစ်အောက်</th>
-          <th colspan="3" class="group-header">၁၆ - ၆၀ နှစ်</th>
-          <th colspan="3" class="group-header">၆၀ နှစ်အထက်</th>
+          <th colspan="3" class="group-header">၁၆ - ၅၉ နှစ်</th>
+          <th colspan="3" class="group-header">၆၀+ နှစ်</th>
           ${displayReligions.length > 0 ? `<th colspan="${displayReligions.length}" class="group-header">ကိုးကွယ်သည့်ဘာသာ</th>` : ''}
         </tr>
         <tr>
@@ -1199,6 +1212,7 @@ export const printStatistics = ({
 export const printDemographicDashboard = ({
   totalStats, allReligions, allNationalities, allOccupations,
   selectedDistrict, selectedTownship, selectedWard, selectedGroup, selectedVillage,
+  occViewMode = 'category',
 }) => {
   const flagUrl = new URL(taangFlag,  window.location.href).href;
   const logoUrl = new URL(taangLogo, window.location.href).href;
@@ -1217,15 +1231,50 @@ export const printDemographicDashboard = ({
   const male   = totalStats.male   || 0;
   const female = totalStats.female || 0;
 
-  // ── Age group rows ────────────────────────────────────────────────────────
-  const AGE_GROUPS = [
-    { labelEn: '0–4',   mKey: 'ag0_4m',   fKey: 'ag0_4f'   },
-    { labelEn: '5–13',  mKey: 'ag5_13m',  fKey: 'ag5_13f'  },
-    { labelEn: '14–17', mKey: 'ag14_17m', fKey: 'ag14_17f' },
-    { labelEn: '18–25', mKey: 'ag18_25m', fKey: 'ag18_25f' },
-    { labelEn: '26–59', mKey: 'ag26_59m', fKey: 'ag26_59f' },
-    { labelEn: '60+',   mKey: 'ag60pm',   fKey: 'ag60pf'   },
-  ];
+  // ── Age group rows (8-band extended with 6-band fallback) ─────────────────
+  const hasExtendedBands = Boolean(totalStats.ageIdCounts && totalStats.ag26_44m !== undefined);
+  const hasAgeId = Boolean(totalStats.ageIdCounts);
+  const AGE_GROUPS = hasExtendedBands
+    ? [
+        { key: '0_4',   labelEn: '0–4',   stage: 'မူကြို / Pre-school',         mKey: 'ag0_4m',   fKey: 'ag0_4f'   },
+        { key: '5_13',  labelEn: '5–13',  stage: 'ကျောင်းနေ / School-age',       mKey: 'ag5_13m',  fKey: 'ag5_13f'  },
+        { key: '14_17', labelEn: '14–17', stage: 'ဆယ်ကျော်သက် / Youth',          mKey: 'ag14_17m', fKey: 'ag14_17f' },
+        { key: '18_25', labelEn: '18–25', stage: 'လူငယ် / Young Adult',          mKey: 'ag18_25m', fKey: 'ag18_25f' },
+        { key: '26_44', labelEn: '26–44', stage: 'အဓိကလုပ်သား / Prime Working',  mKey: 'ag26_44m', fKey: 'ag26_44f' },
+        { key: '45_59', labelEn: '45–59', stage: 'သက်လတ်ပိုင်း / Mid-Career',    mKey: 'ag45_59m', fKey: 'ag45_59f' },
+        { key: '60_74', labelEn: '60–74', stage: 'သက်ကြီး / Senior',              mKey: 'ag60_74m', fKey: 'ag60_74f' },
+        { key: '75p',   labelEn: '75+',   stage: 'သက်ကြီးရွယ်အို / Elderly',      mKey: 'ag75pm',   fKey: 'ag75pf'   },
+      ]
+    : [
+        { key: '0_4',   labelEn: '0–4',   stage: 'မူကြို / Pre-school',        mKey: 'ag0_4m',   fKey: 'ag0_4f'   },
+        { key: '5_13',  labelEn: '5–13',  stage: 'ကျောင်းနေ / School-age',      mKey: 'ag5_13m',  fKey: 'ag5_13f'  },
+        { key: '14_17', labelEn: '14–17', stage: 'ဆယ်ကျော်သက် / Youth',         mKey: 'ag14_17m', fKey: 'ag14_17f' },
+        { key: '18_25', labelEn: '18–25', stage: 'လူငယ် / Young Adult',         mKey: 'ag18_25m', fKey: 'ag18_25f' },
+        { key: '26_59', labelEn: '26–59', stage: 'လုပ်သားအရွယ် / Working Age',  mKey: 'ag26_59m', fKey: 'ag26_59f' },
+        { key: '60p',   labelEn: '60+',   stage: 'သက်ကြီး / Senior',             mKey: 'ag60pm',   fKey: 'ag60pf'   },
+      ];
+
+  const youth0_17 =
+    (totalStats.ag0_4m || 0) + (totalStats.ag0_4f || 0) +
+    (totalStats.ag5_13m || 0) + (totalStats.ag5_13f || 0) +
+    (totalStats.ag14_17m || 0) + (totalStats.ag14_17f || 0);
+  const working18_59 = hasExtendedBands
+    ? (totalStats.ag18_25m || 0) + (totalStats.ag18_25f || 0) +
+      (totalStats.ag26_44m || 0) + (totalStats.ag26_44f || 0) +
+      (totalStats.ag45_59m || 0) + (totalStats.ag45_59f || 0)
+    : (totalStats.ag18_25m || 0) + (totalStats.ag18_25f || 0) +
+      (totalStats.ag26_59m || 0) + (totalStats.ag26_59f || 0);
+  const old60p = hasExtendedBands
+    ? (totalStats.ag60_74m || 0) + (totalStats.ag60_74f || 0) +
+      (totalStats.ag75pm || 0) + (totalStats.ag75pf || 0)
+    : (totalStats.ag60pm || 0) + (totalStats.ag60pf || 0);
+  const adult18p = working18_59 + old60p;
+  const households = totalStats.households || 0;
+  const unknownAge = totalStats.unknownAge || 0;
+  const depRatio = working18_59 > 0 ? (((youth0_17 + old60p) / working18_59) * 100).toFixed(1) : '—';
+  const adultPct = total > 0 ? ((adult18p / total) * 100).toFixed(1) : '0.0';
+  const sexRatio = female > 0 ? ((male / female) * 100).toFixed(1) : '—';
+  const avgHhSize = households > 0 ? (total / households).toFixed(2) : '—';
 
   const maxSide = Math.max(...AGE_GROUPS.map(x => Math.max(totalStats[x.mKey] || 0, totalStats[x.fKey] || 0)), 1);
 
@@ -1234,8 +1283,13 @@ export const printDemographicDashboard = ({
     const f    = totalStats[g.fKey] || 0;
     const t    = m + f;
     const tPct = total > 0 ? ((t / total) * 100).toFixed(1) : '0.0';
+    const ratio = f > 0 ? ((m / f) * 100).toFixed(1) : '—';
     const mW   = ((m / maxSide) * 100).toFixed(1);
     const fW   = ((f / maxSide) * 100).toFixed(1);
+    const idBand = hasAgeId ? totalStats.ageIdCounts[g.key] : null;
+    const idTot = idBand ? (idBand.m || 0) + (idBand.f || 0) : 0;
+    const idCov = t > 0 ? ((idTot / t) * 100).toFixed(1) : '0.0';
+    const idCell = hasAgeId ? `<td class="num">${idCov}%</td>` : '';
     return `
       <tr>
         <td class="num">${m.toLocaleString()}</td>
@@ -1244,7 +1298,10 @@ export const printDemographicDashboard = ({
             <div style="width:${mW}%;height:10px;background:#4A6572 !important;-webkit-print-color-adjust:exact;print-color-adjust:exact;"></div>
           </div>
         </td>
-        <td class="age-label-cell">${safeHtml(g.labelEn)}</td>
+        <td class="age-label-cell">
+          <div>${safeHtml(g.labelEn)}</div>
+          <div style="font-size:8.5px;font-weight:400;color:#555;line-height:1.25;white-space:normal">${safeHtml(g.stage)}</div>
+        </td>
         <td class="bar-female">
           <div style="display:flex;justify-content:flex-start;height:10px;">
             <div style="width:${fW}%;height:10px;background:#A1887F !important;-webkit-print-color-adjust:exact;print-color-adjust:exact;"></div>
@@ -1253,6 +1310,8 @@ export const printDemographicDashboard = ({
         <td class="num">${f.toLocaleString()}</td>
         <td class="num bold green">${t.toLocaleString()}</td>
         <td class="num">${tPct}%</td>
+        <td class="num">${safeHtml(ratio)}</td>
+        ${idCell}
       </tr>`;
   }).join('');
 
@@ -1260,12 +1319,15 @@ export const printDemographicDashboard = ({
   const makeStatRows = (data, color) => {
     const sorted = [...data].sort((a, b) => b.c - a.c);
     const maxC   = sorted[0]?.c || 1;
-    return sorted.map(({ label, c }) => {
+    return sorted.map(({ label, c, sub }) => {
       const barW = ((c / maxC) * 100).toFixed(1);
       const pct  = total > 0 ? ((c / total) * 100).toFixed(1) : '0.0';
+      const subHtml = sub
+        ? `<div style="font-size:9px;color:#666;font-weight:400;margin-top:1px">${safeHtml(sub)}</div>`
+        : '';
       return `
         <tr style="page-break-inside:avoid">
-          <td class="name">${safeHtml(label)}</td>
+          <td class="name">${safeHtml(label)}${subHtml}</td>
           <td class="bar-cell-simple">
             <div class="simple-bar" style="width:${barW}%;background:${color} !important;-webkit-print-color-adjust:exact;print-color-adjust:exact"></div>
           </td>
@@ -1288,7 +1350,17 @@ export const printDemographicDashboard = ({
       return sum;
     }, 0)
   }));
-  const occData  = allOccupations  .map(o => ({ label: o, c: totalStats.occCounts?.[o] || 0 }));
+  const isCategoryOccMode = occViewMode !== 'detail';
+  const occData = isCategoryOccMode
+    ? groupOccupationsByCategory(allOccupations, totalStats.occCounts).map(g => ({
+        label: g.label,
+        c: g.count,
+        sub: g.details.length > 1
+          ? g.details.slice(0, 3).map(d => `${d.label} (${d.count.toLocaleString()})`).join(' · ') +
+            (g.details.length > 3 ? ` · +${g.details.length - 3}` : '')
+          : '',
+      }))
+    : allOccupations.map(o => ({ label: o, c: totalStats.occCounts?.[o] || 0 }));
 
   const relRows  = makeStatRows(relData,  '#8D6E63');
   const natRows  = makeStatRows(natData,  '#2E7D32');
@@ -1437,9 +1509,9 @@ export const printDemographicDashboard = ({
       text-align: center; 
       font-family: 'Segoe UI', Arial, sans-serif;
       font-variant-numeric: tabular-nums;
-      width: 58px; 
+      width: 54px; 
       white-space: nowrap;
-      font-size: 13px;
+      font-size: 12.5px;
       font-weight: 600;
       color: #000000;
     }
@@ -1449,11 +1521,11 @@ export const printDemographicDashboard = ({
       font-weight: 700;
     }
     .pyramid-table td.bar-male { 
-      width: 28%; 
+      width: 20%; 
       padding: 6px 8px; 
     }
     .pyramid-table td.bar-female { 
-      width: 28%; 
+      width: 20%; 
       padding: 6px 8px; 
     }
     .pyramid-table td.bar-male > div,
@@ -1461,11 +1533,11 @@ export const printDemographicDashboard = ({
       border-radius: 2px;
     }
     .pyramid-table td.age-label-cell { 
-      font-size: 13px; 
+      font-size: 12px; 
       font-weight: 700; 
       text-align: center; 
-      width: 84px; 
-      white-space: nowrap; 
+      width: 120px; 
+      white-space: normal; 
       color: #000000;
       background: #F5F5F5 !important;
       -webkit-print-color-adjust: exact !important;
@@ -1529,6 +1601,28 @@ export const printDemographicDashboard = ({
 
     <!-- ── Age Pyramid ── -->
     <div class="section-title">FUNCTIONAL AGE GROUPS</div>
+    <div class="summary-strip" style="margin-bottom:8px;">
+      <div class="summary-card">
+        <div class="s-label">Dependency Ratio · မှီခိုမှုအချိုး</div>
+        <div class="s-val" style="font-size:16px">${safeHtml(depRatio)}</div>
+        <div style="font-size:9px;color:#555;margin-top:2px">0–17: ${youth0_17.toLocaleString()} · 60+: ${old60p.toLocaleString()}</div>
+      </div>
+      <div class="summary-card">
+        <div class="s-label">18+ Adult · အရွယ်ရောက်ပြီး ၁၈+</div>
+        <div class="s-val" style="font-size:16px">${adult18p.toLocaleString()}</div>
+        <div style="font-size:9px;color:#555;margin-top:2px">${adultPct}% · &lt;18: ${youth0_17.toLocaleString()}</div>
+      </div>
+      <div class="summary-card">
+        <div class="s-label">Sex Ratio · ကျား/မ အချိုး</div>
+        <div class="s-val" style="font-size:16px">${safeHtml(sexRatio)}</div>
+        <div style="font-size:9px;color:#555;margin-top:2px">မ ၁၀၀ လျှင် ကျား ${safeHtml(sexRatio)} ဦး</div>
+      </div>
+      <div class="summary-card">
+        <div class="s-label">Avg HH Size · ပျမ်းမျှ အထစ အရွယ်အစား</div>
+        <div class="s-val" style="font-size:16px">${safeHtml(avgHhSize)}</div>
+        <div style="font-size:9px;color:#555;margin-top:2px">${households.toLocaleString()} အိမ်ထောင်စု</div>
+      </div>
+    </div>
     <div class="legend">
       <span><span class="legend-swatch" style="background:#4A6572"></span>Male</span>
       <span><span class="legend-swatch" style="background:#A1887F"></span>Female</span>
@@ -1537,17 +1631,20 @@ export const printDemographicDashboard = ({
     <table class="pyramid-table">
       <thead>
         <tr>
-          <th style="width:32px">Male</th>
-          <th style="width:28%;text-align:right;padding:2px 6px;">← Male</th>
-          <th style="width:58px;text-align:center">Age Group</th>
-          <th style="width:28%;text-align:left;padding:2px 6px;">Female →</th>
-          <th style="width:32px">Female</th>
-          <th style="width:36px">Total</th>
-          <th style="width:32px">%</th>
+          <th style="width:54px">Male</th>
+          <th style="width:20%;text-align:right;padding:2px 6px;">← Male</th>
+          <th style="width:120px;text-align:center">Age Group</th>
+          <th style="width:20%;text-align:left;padding:2px 6px;">Female →</th>
+          <th style="width:54px">Female</th>
+          <th style="width:54px">Total</th>
+          <th style="width:44px">%</th>
+          <th style="width:58px">Sex Ratio</th>
+          ${hasAgeId ? '<th style="width:54px">ID Cov %</th>' : ''}
         </tr>
       </thead>
       <tbody>${ageRows}</tbody>
     </table>
+    ${unknownAge > 0 ? `<div style="margin-top:4px;font-size:10px;color:#555;">အသက်မသိ / Unknown Age: <b>${unknownAge.toLocaleString()}</b> (${total > 0 ? ((unknownAge / total) * 100).toFixed(1) : '0.0'}%)</div>` : ''}
 
     <!-- ── Religion + Nationality ── -->
     ${sideBySide ? `<div class="two-col">
@@ -1598,10 +1695,10 @@ export const printDemographicDashboard = ({
     </table>`}
 
     <!-- ── Occupation ── -->
-    <div class="section-title">OCCUPATION STATISTICS</div>
+    <div class="section-title">OCCUPATION STATISTICS ${isCategoryOccMode ? '(GROUPED BY CATEGORY)' : '(DETAILED)'}</div>
     <table class="stat-table" style="page-break-inside:auto">
       <thead><tr>
-        <th style="text-align:left;padding:2px 4px">Occupation</th>
+        <th style="text-align:left;padding:2px 4px">${isCategoryOccMode ? 'Occupation Category' : 'Occupation'}</th>
         <th>Bar (scaled to largest)</th>
         <th style="width:42px">Count</th>
         <th style="width:36px">%</th>

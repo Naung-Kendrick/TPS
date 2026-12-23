@@ -56,3 +56,40 @@ export async function cacheClear(key) {
     });
   } catch (_) {}
 }
+
+export async function cacheClearByPrefixes(prefixes) {
+  if (!Array.isArray(prefixes) || prefixes.length === 0) return;
+  try {
+    const db = await openDB();
+    return new Promise((resolve) => {
+      const tx = db.transaction(STORE, 'readwrite');
+      const store = tx.objectStore(STORE);
+      const req = store.openCursor();
+      req.onsuccess = (e) => {
+        const cursor = e.target.result;
+        if (!cursor) return;
+        const k = String(cursor.key || '');
+        if (prefixes.some((p) => p && k.startsWith(p))) {
+          cursor.delete();
+        }
+        cursor.continue();
+      };
+      tx.oncomplete = resolve;
+      tx.onerror = () => resolve();
+    });
+  } catch (_) {}
+}
+
+export async function invalidateHouseholdReadCaches() {
+  await cacheClearByPrefixes(['reports_v6_', 'reports_v7_']);
+  try {
+    const keysToRemove = [];
+    for (let i = 0; i < sessionStorage.length; i++) {
+      const k = sessionStorage.key(i);
+      if (k && (k.startsWith('tps_stats_cache_') || k.startsWith('tps_demo_cache_'))) {
+        keysToRemove.push(k);
+      }
+    }
+    keysToRemove.forEach((k) => sessionStorage.removeItem(k));
+  } catch (_) {}
+}

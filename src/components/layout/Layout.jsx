@@ -1,9 +1,10 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useMemo, useRef } from 'react';
 import { Outlet, useNavigate, useLocation } from 'react-router-dom';
 import Sidebar from './Sidebar';
+import { canUploadData } from '../../lib/roleHelper';
 import logo from '/icons/icon-192.png';
 
-// Mobile page order — matches bottom nav
+// Mobile page order — matches bottom nav; filtered dynamically by user permissions
 const PAGE_ORDER = [
   '/verification',
   '/upload',
@@ -21,6 +22,16 @@ const Layout = ({ user, onLogout }) => {
   const tyRef = useRef(null);
 
   const cancelledRef = useRef(false);
+
+  const allowedPages = useMemo(() => {
+    const canEditPages = user?.access_level !== 'viewer' && user?.access_level !== 'sub_township';
+    const allowUpload = canUploadData(user);
+    return PAGE_ORDER.filter((path) => {
+      if (path === '/upload') return allowUpload;
+      if (path === '/registration' || path === '/central-database') return canEditPages;
+      return true;
+    });
+  }, [user]);
 
   useEffect(() => {
     // Walk up the DOM from a node and return true if any ancestor is:
@@ -66,13 +77,13 @@ const Layout = ({ user, onLogout }) => {
       // Skip on desktop
       if (window.innerWidth >= 768) return;
 
-      const cur = PAGE_ORDER.indexOf(location.pathname);
+      const cur = allowedPages.indexOf(location.pathname);
       if (cur === -1) return;
 
-      if (dx < 0 && cur < PAGE_ORDER.length - 1) {
-        navigate(PAGE_ORDER[cur + 1]);
+      if (dx < 0 && cur < allowedPages.length - 1) {
+        navigate(allowedPages[cur + 1]);
       } else if (dx > 0 && cur > 0) {
-        navigate(PAGE_ORDER[cur - 1]);
+        navigate(allowedPages[cur - 1]);
       }
     };
 
@@ -82,7 +93,7 @@ const Layout = ({ user, onLogout }) => {
       document.removeEventListener('touchstart', onStart);
       document.removeEventListener('touchend', onEnd);
     };
-  }, [location.pathname, navigate]);
+  }, [location.pathname, navigate, allowedPages]);
 
   return (
     <div style={{ display: 'flex', width: '100%', minHeight: '100vh', backgroundColor: 'transparent' }}>
@@ -114,7 +125,7 @@ const Layout = ({ user, onLogout }) => {
       <style>{`
         @media (max-width: 767px) {
           .main-content {
-            padding-top: 48px;
+            padding-top: 56px;
             padding-bottom: 60px;
           }
         }

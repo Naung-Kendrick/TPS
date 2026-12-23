@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { supabase, verifyOfficerPassword, fetchAllRows } from '../lib/supabase';
 import { escapeLike } from '../lib/querySanitize';
 import { cacheGet, cacheSet } from '../lib/offlineCache';
@@ -128,6 +128,7 @@ const Reports = ({ user }) => {
   const [familyMembers, setFamilyMembers] = useState([]); // Stores items for Level 6
   const [navigatingId, setNavigatingId] = useState(null); // Step-by-step delay tracker
   const [goingBack, setGoingBack] = useState(false);
+  const suppressAutoNavRef = useRef(false);
 
   const handleNavigateStep = (newLevel, payload, itemId) => {
     if (navigatingId || goingBack) return; // prevent multiple clicks while waiting
@@ -265,8 +266,8 @@ const Reports = ({ user }) => {
         if (districtFilter) list = list.filter(d => districtFilter.includes(d.id));
         setDataList(list);
         cacheSet(cacheKey, list);
-        // Auto-navigate if district user with only one district
-        if (districtFilter?.length === 1 && list.length === 1) {
+        // Auto-navigate once on initial entry if district user has only one district (never on Back/breadcrumb)
+        if (!suppressAutoNavRef.current && districtFilter?.length === 1 && list.length === 1) {
           handleNavigate(2, { district: list[0].name });
         }
       } 
@@ -278,7 +279,9 @@ const Reports = ({ user }) => {
         if (townshipFilter) list = list.filter(t => townshipFilter.includes(t.id));
         setDataList(list);
         cacheSet(cacheKey, list);
-        if (townshipFilter?.length === 1 && list.length === 1) handleNavigate(3, { township: list[0].name });
+        if (!suppressAutoNavRef.current && townshipFilter?.length === 1 && list.length === 1) {
+          handleNavigate(3, { township: list[0].name });
+        }
       }
       else if (level === 3) {
         // After Township, show BOTH Wards AND Groups as separate options
@@ -412,6 +415,7 @@ const Reports = ({ user }) => {
   };
 
   const handleNavigate = (newLevel, payload) => {
+    suppressAutoNavRef.current = false;
     setPath(prev => {
       const newPath = { ...prev, ...payload };
       
@@ -473,6 +477,7 @@ const Reports = ({ user }) => {
 
   const jumpToLevel = (targetLevel) => {
     if (targetLevel >= level) return;
+    suppressAutoNavRef.current = true;
     const newPath = { ...path };
     
     // Reset states based on target level
@@ -681,7 +686,7 @@ const Reports = ({ user }) => {
       const userEmail = user?.email || (user?.profile?.username ? `${user.profile.username}@tps.idtl` : (user?.username ? (user.username.includes('@') ? user.username : `${user.username}@tps.idtl`) : ''));
       const { error: authErr } = await verifyOfficerPassword(userEmail, editPin.trim());
       if (authErr) {
-        setEditPinError('လျှို့ဝှက်နံပါတ် မှားယွင်းနေပါသည်။ (Incorrect PIN / password).');
+        setEditPinError(authErr.message || 'လျှို့ဝှက်နံပါတ် မှားယွင်းနေပါသည်။ (Incorrect PIN / password).');
         setSaving(false);
         return;
       }
@@ -761,7 +766,7 @@ const Reports = ({ user }) => {
       const userEmail = user?.email || (user?.profile?.username ? `${user.profile.username}@tps.idtl` : (user?.username ? (user.username.includes('@') ? user.username : `${user.username}@tps.idtl`) : ''));
       const { error: authErr } = await verifyOfficerPassword(userEmail, deletePin.trim());
       if (authErr) {
-        setDeletePinError('လျှို့ဝှက်နံပါတ် မှားယွင်းနေပါသည်။ (Incorrect PIN / password).');
+        setDeletePinError(authErr.message || 'လျှို့ဝှက်နံပါတ် မှားယွင်းနေပါသည်။ (Incorrect PIN / password).');
         setDeleting(false);
         return;
       }
@@ -1046,7 +1051,7 @@ const Reports = ({ user }) => {
           {path.township && (
             <>
               <ChevronRight size={14} />
-              <button onClick={() => handleJumpStep(2)} disabled={goingBack || !!navigatingId} className={`flex items-center gap-1 hover:text-gray-900 transition-colors disabled:opacity-50 ${level === 2 ? 'text-gray-900 font-bold' : ''}`}>
+              <button onClick={() => handleJumpStep(3)} disabled={goingBack || !!navigatingId} className={`flex items-center gap-1 hover:text-gray-900 transition-colors disabled:opacity-50 ${level === 3 ? 'text-gray-900 font-bold' : ''}`}>
                 <Home size={14} /> {path.township}
               </button>
             </>
@@ -1055,7 +1060,7 @@ const Reports = ({ user }) => {
           {path.locationType && (
             <>
               <ChevronRight size={14} />
-              <button onClick={() => handleJumpStep(3)} disabled={goingBack || !!navigatingId} className={`flex items-center gap-1 hover:text-gray-900 transition-colors disabled:opacity-50 ${level === 3 ? 'text-gray-900 font-bold' : ''}`}>
+              <button onClick={() => handleJumpStep(4)} disabled={goingBack || !!navigatingId} className={`flex items-center gap-1 hover:text-gray-900 transition-colors disabled:opacity-50 ${level === 4 ? 'text-gray-900 font-bold' : ''}`}>
                 {path.locationType === 'ward' ? <Home size={14} /> : <Users size={14} />}
                 {path.locationType === 'ward' ? path.ward : path.group}
               </button>
@@ -1065,7 +1070,7 @@ const Reports = ({ user }) => {
           {path.village && path.locationType === 'group' && (
             <>
               <ChevronRight size={14} />
-              <button onClick={() => handleJumpStep(4)} disabled={goingBack || !!navigatingId} className={`flex items-center gap-1 hover:text-gray-900 transition-colors disabled:opacity-50 ${level === 4 ? 'text-gray-900 font-bold' : ''}`}>
+              <button onClick={() => handleJumpStep(5)} disabled={goingBack || !!navigatingId} className={`flex items-center gap-1 hover:text-gray-900 transition-colors disabled:opacity-50 ${level === 5 ? 'text-gray-900 font-bold' : ''}`}>
                 <Home size={14} /> {path.village}
               </button>
             </>
@@ -1142,14 +1147,14 @@ const Reports = ({ user }) => {
           </button>
         ) : <div className="hidden sm:block" />}
 
-        {level <= 4 && (
+        {level <= 5 && (
           <div className="relative w-full sm:w-80">
             <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-gray-400">
               <Search size={13} />
             </div>
             <input
               type="text"
-              placeholder={`Search ${level === 1 ? 'districts' : level === 2 ? 'townships' : level === 3 ? 'locations' : level === 4 && path.locationType === 'ward' ? 'household heads' : 'villages'}...`}
+              placeholder={`Search ${level === 1 ? 'districts' : level === 2 ? 'townships' : level === 3 ? 'locations' : level === 4 && path.locationType === 'group' ? 'villages' : 'household heads'}...`}
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               style={{

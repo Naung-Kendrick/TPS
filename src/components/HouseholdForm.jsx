@@ -992,7 +992,7 @@ const HouseholdForm = ({ user }) => {
       </div>
 
     </div>
-  ), [formData, dob, autoFillMessage, isCustomRelationship, isCustomReligion, handleChange, handleDobChange, checkHouseholdExists, inputStyle, labelStyle, groupStyle, days, months, years, toMyanmarNum, wardVillageError]);
+  ), [formData, dob, autoFillMessage, isCustomRelationship, isCustomReligion, handleChange, handleDobChange, checkHouseholdExists, handleHouseholdNoBlur, inputStyle, labelStyle, groupStyle, days, months, years, toMyanmarNum, wardVillageError, householdNoError, taangLandIdError, districtFilter, townshipFilter]);
 
   if (isViewOnly) {
     return (

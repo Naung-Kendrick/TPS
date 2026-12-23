@@ -379,8 +379,16 @@ export const printHouseholdPdf = (householdNo, members) => {
     @font-face {
       font-family: 'Pyidaungsu';
       src: url('/assets/fonts/Pyidaungsu.ttf') format('truetype');
-      font-weight: normal;
+      font-weight: 100 500;
       font-style: normal;
+      font-display: swap;
+    }
+    @font-face {
+      font-family: 'Pyidaungsu';
+      src: url('/assets/fonts/Pyidaungsu-Bold.ttf') format('truetype');
+      font-weight: 600 900;
+      font-style: normal;
+      font-display: swap;
     }
     * { box-sizing: border-box; }
     html, body { margin: 0; padding: 0; width: 100%; }

@@ -50,7 +50,7 @@ function App() {
     setIntroShown(true);
   };
 
-  const handleLogout = async () => {
+  const handleLogout = async (expiredNotice = '') => {
     // Security: clear all PII data from localStorage, IndexedDB & SW caches on logout & revoke 2FA session
     try {
       try { await supabase.rpc('revoke_current_2fa_session'); } catch (_) { }
@@ -59,6 +59,9 @@ function App() {
       localStorage.removeItem('tps_backup_history_logs');
       localStorage.removeItem('tps_notifications');
       sessionStorage.clear();
+      if (typeof expiredNotice === 'string' && expiredNotice) {
+        try { sessionStorage.setItem('tps_session_expired_notice', expiredNotice); } catch (_) { }
+      }
       await cacheClear();
       if (typeof caches !== 'undefined') {
         const cacheNames = await caches.keys();
@@ -157,13 +160,46 @@ function App() {
     };
   }, [user]);
 
-  // Heartbeat: refresh last_seen_at every 2 minutes while logged in
+  // Heartbeat + 12-hour server-side 2FA expiry check every 2 minutes & on tab focus
   useEffect(() => {
     if (!user?.id) return;
-    const ping = () =>
-      supabase.from('profiles').update({ last_seen_at: new Date().toISOString() }).eq('id', user.id);
-    const timer = setInterval(ping, 2 * 60 * 1000);
-    return () => clearInterval(timer);
+    let lastCheckedAt = Date.now();
+    let checking = false;
+
+    const verifyAndPing = async (includeHeartbeat = true) => {
+      if (checking || !navigator.onLine) return;
+      checking = true;
+      try {
+        const { data: is2faVerified, error: otpErr } = await supabase.rpc('is_2fa_verified');
+        lastCheckedAt = Date.now();
+        if (!otpErr && is2faVerified !== true) {
+          await handleLogout('သင်၏ 2FA အတည်ပြုချက် သက်တမ်း (၁၂ နာရီ) ကုန်ဆုံးသွားပါပြီ။ ကျေးဇူးပြု၍ ထပ်မံဝင်ရောက်ပါ။ (Your 12-hour 2FA session expired. Please sign in again.)');
+          return;
+        }
+        if (includeHeartbeat) {
+          await supabase.from('profiles').update({ last_seen_at: new Date().toISOString() }).eq('id', user.id);
+        }
+      } catch (_) {
+        // Ignore transient network errors; next tick/focus will re-check
+      } finally {
+        checking = false;
+      }
+    };
+
+    const timer = setInterval(() => verifyAndPing(true), 2 * 60 * 1000);
+    const onResume = () => {
+      if (document.visibilityState === 'hidden') return;
+      if (Date.now() - lastCheckedAt >= 30 * 1000) {
+        verifyAndPing(false);
+      }
+    };
+    window.addEventListener('focus', onResume);
+    document.addEventListener('visibilitychange', onResume);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener('focus', onResume);
+      document.removeEventListener('visibilitychange', onResume);
+    };
   }, [user?.id]);
 
   // Realtime: refresh user profile when an admin changes role/access_level

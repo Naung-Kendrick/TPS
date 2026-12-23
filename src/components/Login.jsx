@@ -39,6 +39,13 @@ const Login = ({ onLogin }) => {
   const memLockoutRef = useRef(0);
 
   useEffect(() => {
+    try {
+      const notice = sessionStorage.getItem('tps_session_expired_notice');
+      if (notice) {
+        setError(notice);
+        sessionStorage.removeItem('tps_session_expired_notice');
+      }
+    } catch (_) {}
     return () => clearInterval(cooldownRef.current);
   }, []);
 

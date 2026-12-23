@@ -1,4 +1,4 @@
-// secureStorage.js — Session-scoped CSPRNG protection for client storage
+// secureStorage.js — Session-scoped CSPRNG protection for PII storage; plain JSON for non-PII UI state
 
 const SESSION_PII_KEYS = new Set([
   'tps_household_form_draft',
@@ -38,17 +38,6 @@ function getSessionRandomKey() {
   }
 }
 
-function getFallbackLegacyKey() {
-  try {
-    const anon = import.meta.env.VITE_SUPABASE_ANON_KEY || '';
-    const host = typeof window !== 'undefined' ? window.location.host : 'tps';
-    const ua = typeof navigator !== 'undefined' ? navigator.userAgent.slice(0, 20) : 'idtl';
-    return (anon + host + ua).split('').reverse().join('');
-  } catch (_) {
-    return 'TPS_DYNAMIC_KEY_FALLBACK_2025';
-  }
-}
-
 function xorWithKey(str, key) {
   let result = '';
   for (let i = 0; i < str.length; i++) {
@@ -62,13 +51,14 @@ export function setSecureItem(key, data) {
     const backend = getStorageBackend(key);
     if (!backend) return;
     const jsonStr = JSON.stringify(data);
-    const secret = SESSION_PII_KEYS.has(key) ? getSessionRandomKey() : getFallbackLegacyKey();
-    const prefix = SESSION_PII_KEYS.has(key) ? 'tps_enc_v3:' : 'tps_enc_v2:';
-    const encoded = btoa(encodeURIComponent(xorWithKey(jsonStr, secret)));
-    backend.setItem(key, prefix + encoded);
-    // Clean up any stale legacy localStorage copy when key belongs in sessionStorage
     if (SESSION_PII_KEYS.has(key)) {
+      const encoded = btoa(encodeURIComponent(xorWithKey(jsonStr, getSessionRandomKey())));
+      backend.setItem(key, 'tps_enc_v3:' + encoded);
+      // Clean up any stale legacy localStorage copy when key belongs in sessionStorage
       try { localStorage.removeItem(key); } catch (_) { }
+    } else {
+      // Non-PII client counters/flags (e.g., login lockout timestamps) use plain JSON without weak XOR obfuscation
+      backend.setItem(key, jsonStr);
     }
   } catch (_) { }
 }
@@ -87,15 +77,10 @@ export function getSecureItem(key) {
       const decoded = xorWithKey(decodeURIComponent(atob(b64)), getSessionRandomKey());
       return JSON.parse(decoded);
     }
-    if (raw.startsWith('tps_enc_v2:')) {
-      const b64 = raw.slice(11);
-      const decoded = xorWithKey(decodeURIComponent(atob(b64)), getFallbackLegacyKey());
-      return JSON.parse(decoded);
-    }
-    if (raw.startsWith('tps_enc_v1:')) {
-      const b64 = raw.slice(11);
-      const decoded = xorWithKey(decodeURIComponent(atob(b64)), 'TPS_IDTL_PII_PROTECTION_KEY_2025');
-      return JSON.parse(decoded);
+    // Discard deprecated legacy XOR-obfuscated entries cleanly
+    if (raw.startsWith('tps_enc_v2:') || raw.startsWith('tps_enc_v1:')) {
+      try { backend.removeItem(key); } catch (_) { }
+      return null;
     }
     return JSON.parse(raw);
   } catch (_) {

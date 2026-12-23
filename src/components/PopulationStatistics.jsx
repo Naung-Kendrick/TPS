@@ -173,7 +173,8 @@ const PopulationStatistics = ({ user }) => {
     ? user.allowed_districts : null;
   const townshipFilter = ((user?.access_level === 'township' || user?.access_level === 'sub_township') && user?.allowed_townships?.length > 0)
     ? user.allowed_townships : null;
-  const isViewer = user?.access_level === 'viewer' || user?.access_level === 'sub_township';
+  const isDistrictViewer = user?.access_level === 'viewer';
+  const isSubTownship = user?.access_level === 'sub_township';
   // RPC response data (replaces allData)
   const [statsData, setStatsData] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -220,9 +221,9 @@ const PopulationStatistics = ({ user }) => {
   const [reqSent,       setReqSent]       = useState(null); // 'print' | 'excel' | null
   const [approvedTypes, setApprovedTypes] = useState(new Set());
 
-  // Load already-approved requests + subscribe to live approval changes
+  // Load already-approved requests + subscribe to live approval changes (district viewers only; sub_township is blocked by RLS)
   useEffect(() => {
-    if (!isViewer || !user?.id) return;
+    if (!isDistrictViewer || !user?.id) return;
     supabase
       .from('print_export_requests')
       .select('export_type')
@@ -242,7 +243,7 @@ const PopulationStatistics = ({ user }) => {
       })
       .subscribe();
     return () => supabase.removeChannel(ch);
-  }, [isViewer, user?.id]);
+  }, [isDistrictViewer, user?.id]);
 
   const markUsed = async (exportType) => {
     await supabase
@@ -449,14 +450,13 @@ const PopulationStatistics = ({ user }) => {
     }
   }, [selectedDistrict, selectedTownship, selectedWard, selectedVillage, selectedGroup, selectedYear, selectedHalf, userCacheKey]);
 
-  // Initial load: districts, submission years, and stats
+  // Initial load: districts and submission years (loadStats runs via the [loadStats] effect below)
   useEffect(() => {
     loadDistricts();
     loadSubmissionYears();
-    loadStats();
   }, []);
 
-  // Reload stats when filters change
+  // Load stats on mount and whenever filters change
   useEffect(() => {
     loadStats();
   }, [loadStats]);
@@ -1489,7 +1489,13 @@ const PopulationStatistics = ({ user }) => {
             )}
 
             {/* ── Print / Export toolbar ─────────────────────── */}
-            {isViewer ? (
+            {isSubTownship ? (
+              <div className="tps-stats-toolbar">
+                <span style={{ fontSize: '11px', color: '#737373', fontStyle: 'italic' }}>
+                  View-only (Sub-Township) — Print &amp; Excel export are restricted for this account.
+                </span>
+              </div>
+            ) : isDistrictViewer ? (
               <div className="tps-stats-toolbar">
                 {approvedTypes.has('excel') ? (
                   <button type="button" onClick={() => { exportStatisticsExcel(printArgs); markUsed('excel'); }}

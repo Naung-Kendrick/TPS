@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { supabase, fetchAllRows } from '../lib/supabase';
 import { escapeLike } from '../lib/querySanitize';
-import { Users, MapPin, Globe, Briefcase, Search, Printer, Send, CheckCircle2, ChevronDown } from 'lucide-react';
+import { Users, MapPin, Globe, Briefcase, Search, Printer, Send, CheckCircle2, ChevronDown, Calendar } from 'lucide-react';
 import { printDemographicDashboard } from '../lib/statisticsPrint';
 import { groupOccupationsByCategory } from '../lib/occupationCategories';
 import EmptyState from './EmptyState';
@@ -1017,7 +1017,10 @@ const CustomLocationSelect = ({ value, onChange, options, placeholder, disabled 
     };
   }, [open]);
 
-  const selectedLabel = value || placeholder;
+  const matchedOption = (options || []).find((o) => (typeof o === 'object' ? o.value === value : o === value));
+  const selectedLabel = matchedOption
+    ? (typeof matchedOption === 'object' ? matchedOption.label : matchedOption)
+    : (value || placeholder);
 
   return (
     <div ref={ref} style={{ position: 'relative', width: '100%' }}>
@@ -1080,11 +1083,13 @@ const CustomLocationSelect = ({ value, onChange, options, placeholder, disabled 
             {placeholder}
           </div>
           {options.map(opt => {
-            const isSelected = value === opt;
+            const optVal = typeof opt === 'object' ? opt.value : opt;
+            const optLbl = typeof opt === 'object' ? opt.label : opt;
+            const isSelected = value === optVal;
             return (
               <div
-                key={opt}
-                onClick={() => { onChange(opt); setOpen(false); }}
+                key={optVal}
+                onClick={() => { onChange(optVal); setOpen(false); }}
                 style={{
                   padding: '8px 12px',
                   fontSize: '11px',
@@ -1095,7 +1100,7 @@ const CustomLocationSelect = ({ value, onChange, options, placeholder, disabled 
                   borderBottom: '1px solid #F9FAFB',
                 }}
               >
-                {opt}
+                {optLbl}
               </div>
             );
           })}
@@ -1105,13 +1110,19 @@ const CustomLocationSelect = ({ value, onChange, options, placeholder, disabled 
   );
 };
 
+const DEMO_SEMIANNUAL_OPTIONS = [
+  { value: 'H1', label: 'H1 — ပထမ ၆ လပတ် (Jan – Jun)' },
+  { value: 'H2', label: 'H2 — ဒုတိယ ၆ လပတ် (Jul – Dec)' },
+];
+
 // ─── Main Component ────────────────────────────────────────
 const DemographicDashboard = ({ user }) => {
   const districtFilter = (user?.access_level !== 'central' && user?.allowed_districts?.length > 0)
     ? user.allowed_districts : null;
   const townshipFilter = ((user?.access_level === 'township' || user?.access_level === 'sub_township') && user?.allowed_townships?.length > 0)
     ? user.allowed_townships : null;
-  const isViewer = user?.access_level === 'viewer' || user?.access_level === 'sub_township';
+  const isDistrictViewer = user?.access_level === 'viewer';
+  const isSubTownship = user?.access_level === 'sub_township';
   const [statsData, setStatsData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -1121,12 +1132,15 @@ const DemographicDashboard = ({ user }) => {
   const [wards, setWards] = useState([]);
   const [groups, setGroups] = useState([]);
   const [filteredVillages, setFilteredVillages] = useState([]);
+  const [availableYears, setAvailableYears] = useState([]);
 
   const [selectedDistrict, setSelectedDistrict] = useState('');
   const [selectedTownship, setSelectedTownship] = useState('');
   const [selectedWard, setSelectedWard] = useState('');
   const [selectedGroup, setSelectedGroup] = useState('');
   const [selectedVillage, setSelectedVillage] = useState('');
+  const [selectedYear, setSelectedYear] = useState('');
+  const [selectedHalf, setSelectedHalf] = useState('');
   const [occViewMode, setOccViewMode] = useState('category');
 
   const [isMobile, setIsMobile] = useState(() => typeof window !== 'undefined' && window.innerWidth < 640);
@@ -1139,9 +1153,9 @@ const DemographicDashboard = ({ user }) => {
   const [reqSent, setReqSent] = useState(null);
   const [approvedTypes, setApprovedTypes] = useState(new Set());
 
-  // Load already-approved requests + subscribe to live approval changes
+  // Load already-approved requests + subscribe to live approval changes (district viewers only; sub_township is blocked by RLS)
   useEffect(() => {
-    if (!isViewer || !user?.id) return;
+    if (!isDistrictViewer || !user?.id) return;
     supabase
       .from('print_export_requests')
       .select('export_type')
@@ -1163,7 +1177,7 @@ const DemographicDashboard = ({ user }) => {
       })
       .subscribe();
     return () => supabase.removeChannel(ch);
-  }, [isViewer, user?.id]);
+  }, [isDistrictViewer, user?.id]);
 
   const markUsed = async (exportType) => {
     await supabase
@@ -1270,11 +1284,20 @@ const DemographicDashboard = ({ user }) => {
 
   const userCachePrefix = `${CACHE_KEY}_${user?.id || 'anon'}`;
 
+  // ─── Load distinct submission years ──────────────────────
+  const loadSubmissionYears = async () => {
+    try {
+      const { data, error: yrsErr } = await supabase.rpc('stats_submission_years');
+      if (yrsErr) throw yrsErr;
+      setAvailableYears((data || []).map(r => String(r.year)));
+    } catch (err) { console.error('Failed to load submission years:', err); }
+  };
+
   // ─── Main stats fetch ─────────────────────────────────────
   const loadStats = useCallback(async (forceRefresh = false) => {
     setLoading(true);
     setError(null);
-    const cacheKey = `${userCachePrefix}_${selectedDistrict || 'all'}_${selectedTownship || 'all'}_${selectedWard || 'all'}_${selectedGroup || 'all'}_${selectedVillage || 'all'}`;
+    const cacheKey = `${userCachePrefix}_${selectedDistrict || 'all'}_${selectedTownship || 'all'}_${selectedWard || 'all'}_${selectedGroup || 'all'}_${selectedVillage || 'all'}_${selectedYear || 'all'}_${selectedHalf || 'all'}`;
     if (!forceRefresh) {
       const cached = readCache(cacheKey);
       if (cached) { setStatsData(cached); setLoading(false); return; }
@@ -1286,6 +1309,8 @@ const DemographicDashboard = ({ user }) => {
         p_ward: selectedWard || null,
         p_village: selectedVillage || null,
         p_group: selectedGroup || null,
+        p_year: selectedYear ? parseInt(selectedYear, 10) : null,
+        p_half: selectedHalf || null,
       });
       if (rpcErr) throw rpcErr;
       setStatsData(data);
@@ -1295,10 +1320,10 @@ const DemographicDashboard = ({ user }) => {
     } finally {
       setLoading(false);
     }
-  }, [selectedDistrict, selectedTownship, selectedWard, selectedGroup, selectedVillage, userCachePrefix]);
+  }, [selectedDistrict, selectedTownship, selectedWard, selectedGroup, selectedVillage, selectedYear, selectedHalf, userCachePrefix]);
 
-  // Initial load
-  useEffect(() => { loadDistricts(); loadStats(); }, []);
+  // Initial load: districts & submission years (loadStats runs via the [loadStats] effect below)
+  useEffect(() => { loadDistricts(); loadSubmissionYears(); }, []);
   useEffect(() => { loadStats(); }, [loadStats]);
 
   // District change → reset everything below
@@ -1383,6 +1408,7 @@ const DemographicDashboard = ({ user }) => {
                   .forEach(k => sessionStorage.removeItem(k));
               } catch { }
               loadDistricts();
+              loadSubmissionYears();
               loadStats(true);
             }}
             className="flex-1 sm:flex-none flex items-center justify-center gap-1.5"
@@ -1472,11 +1498,46 @@ const DemographicDashboard = ({ user }) => {
 
         </div>
 
+        {/* Submission Date Filters: Year & Semiannual (6-month) */}
+        <div style={{ marginTop: '16px', paddingTop: '16px', borderTop: '1px solid #F3F4F6' }}>
+          <div style={{ fontSize: '10px', fontWeight: '600', color: '#737373', textTransform: 'uppercase', letterSpacing: '0.06em', marginBottom: '8px', display: 'flex', alignItems: 'center', gap: '6px' }}>
+            <Calendar size={12} color="#1A1A1A" /> FILTER BY SUBMISSION DATE (YEAR / SEMIANNUAL)
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 sm:gap-4 xl:gap-5">
+            <div>
+              <label style={{ fontSize: '11px', fontWeight: '500', color: '#737373', display: 'block', letterSpacing: '0.02em' }}>
+                ခုနှစ် (YEAR)
+              </label>
+              <CustomLocationSelect
+                value={selectedYear}
+                onChange={val => setSelectedYear(val)}
+                options={availableYears}
+                placeholder={isMobile ? "--- အားလုံး (All) ---" : "--- အားလုံး (All Years) ---"}
+                disabled={false}
+              />
+            </div>
+            <div className="lg:col-span-2">
+              <label style={{ fontSize: '11px', fontWeight: '500', color: '#737373', display: 'block', letterSpacing: '0.02em' }}>
+                ၆ လပတ် (SEMIANNUAL)
+              </label>
+              <CustomLocationSelect
+                value={selectedHalf}
+                onChange={val => setSelectedHalf(val)}
+                options={DEMO_SEMIANNUAL_OPTIONS}
+                placeholder={isMobile ? "--- အားလုံး (All) ---" : "--- တစ်နှစ်လုံး (Full Year / All) ---"}
+                disabled={false}
+              />
+            </div>
+          </div>
+        </div>
+
         {/* Active filter breadcrumb */}
-        {selectedDistrict && (
+        {(selectedDistrict || selectedYear || selectedHalf) && (
           <div style={{ marginTop: '16px', display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
             <span style={{ fontSize: '11px', color: '#737373', textTransform: 'uppercase' }}>Active Filters:</span>
-            <span style={{ fontSize: '11px', border: `1px solid ${colors.forestGreen}`, padding: '2px 8px', color: colors.forestGreen, fontWeight: '500' }}>{selectedDistrict}</span>
+            {selectedDistrict && (
+              <span style={{ fontSize: '11px', border: `1px solid ${colors.forestGreen}`, padding: '2px 8px', color: colors.forestGreen, fontWeight: '500' }}>{selectedDistrict}</span>
+            )}
             {selectedTownship && (
               <span style={{ fontSize: '11px', border: `1px solid ${colors.forestGreen}`, padding: '2px 8px', color: colors.forestGreen, fontWeight: '500' }}>{selectedTownship}</span>
             )}
@@ -1489,8 +1550,14 @@ const DemographicDashboard = ({ user }) => {
             {selectedVillage && (
               <span style={{ fontSize: '11px', border: `1px solid ${colors.forestGreen}`, padding: '2px 8px', color: colors.forestGreen, fontWeight: '500' }}>{selectedVillage}</span>
             )}
+            {selectedYear && (
+              <span style={{ fontSize: '11px', border: `1px solid ${colors.black}`, padding: '2px 8px', color: colors.black, fontWeight: '600', fontFamily: 'var(--font-mono)' }}>Year: {selectedYear}</span>
+            )}
+            {selectedHalf && (
+              <span style={{ fontSize: '11px', border: `1px solid ${colors.black}`, padding: '2px 8px', color: colors.black, fontWeight: '600' }}>{selectedHalf === 'H1' ? 'H1 (Jan – Jun)' : 'H2 (Jul – Dec)'}</span>
+            )}
             <button
-              onClick={() => { setSelectedDistrict(''); setSelectedTownship(''); setSelectedWard(''); setSelectedGroup(''); setSelectedVillage(''); }}
+              onClick={() => { setSelectedDistrict(''); setSelectedTownship(''); setSelectedWard(''); setSelectedGroup(''); setSelectedVillage(''); setSelectedYear(''); setSelectedHalf(''); }}
               style={{ fontSize: '11px', border: `1px solid ${colors.black}`, background: 'none', color: colors.black, padding: '2px 8px', cursor: 'pointer', textTransform: 'uppercase' }}
             >
               Clear
@@ -1606,10 +1673,16 @@ const DemographicDashboard = ({ user }) => {
           </div>
 
           {/* ── Print / Export toolbar ─────────────────────── */}
-          {isViewer ? (
+          {isSubTownship ? (
+            <div className="tps-stats-toolbar" style={{ display: 'flex', gap: '8px', justifyContent: 'flex-end', marginTop: '8px' }}>
+              <span style={{ fontSize: '11px', color: '#737373', fontStyle: 'italic' }}>
+                View-only (Sub-Township) — Print is restricted for this account.
+              </span>
+            </div>
+          ) : isDistrictViewer ? (
             <div className="tps-stats-toolbar" style={{ display: 'flex', gap: '8px', justifyContent: 'flex-end', marginTop: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
               {approvedTypes.has('print') ? (
-                <button type="button" onClick={() => { printDemographicDashboard({ totalStats, allReligions, allNationalities, allOccupations, selectedDistrict, selectedTownship, selectedWard, selectedGroup, selectedVillage, occViewMode }); markUsed('print'); }}
+                <button type="button" onClick={() => { printDemographicDashboard({ totalStats, allReligions, allNationalities, allOccupations, selectedDistrict, selectedTownship, selectedWard, selectedGroup, selectedVillage, selectedYear, selectedHalf, occViewMode }); markUsed('print'); }}
                   onMouseOver={e => { e.currentTarget.style.backgroundColor = '#065F46'; }}
                   onMouseOut={e => { e.currentTarget.style.backgroundColor = '#15803D'; }}
                   style={{ display: 'flex', alignItems: 'center', gap: '6px', padding: '8px 16px', border: '1px solid #15803D', backgroundColor: '#15803D', color: '#FFFFFF', fontSize: '11px', fontWeight: '600', cursor: 'pointer', textTransform: 'uppercase', letterSpacing: '0.05em', flexShrink: 0, transition: 'background-color 120ms' }}>
@@ -1635,7 +1708,7 @@ const DemographicDashboard = ({ user }) => {
           ) : (
             <div className="tps-stats-toolbar" style={{ display: 'flex', gap: '8px', justifyContent: 'flex-end', marginTop: '8px' }}>
               <button type="button"
-                onClick={() => { if (!statsData) return; printDemographicDashboard({ totalStats, allReligions, allNationalities, allOccupations, selectedDistrict, selectedTownship, selectedWard, selectedGroup, selectedVillage, occViewMode }); }}
+                onClick={() => { if (!statsData) return; printDemographicDashboard({ totalStats, allReligions, allNationalities, allOccupations, selectedDistrict, selectedTownship, selectedWard, selectedGroup, selectedVillage, selectedYear, selectedHalf, occViewMode }); }}
                 onMouseOver={e => { e.currentTarget.style.backgroundColor = '#FFFFFF'; e.currentTarget.style.color = '#1A1A1A'; }}
                 onMouseOut={e => { e.currentTarget.style.backgroundColor = '#1A1A1A'; e.currentTarget.style.color = '#FFFFFF'; }}
                 disabled={!statsData || loading}

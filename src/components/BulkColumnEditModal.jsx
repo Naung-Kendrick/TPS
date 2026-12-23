@@ -491,7 +491,7 @@ const BulkColumnEditModal = ({
       const { error: authErr } = await verifyOfficerPassword(userEmail, pin.trim());
       if (authErr) {
         setPin('');
-        setPinError('လျှို့ဝှက်နံပါတ် မှားယွင်းနေပါသည်။ (Incorrect PIN / password).');
+        setPinError(authErr.message || 'လျှို့ဝှက်နံပါတ် မှားယွင်းနေပါသည်။ (Incorrect PIN / password).');
         setApplying(false);
         return;
       }

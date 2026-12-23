@@ -76,7 +76,7 @@ const Verification = ({ user }) => {
     const parts = str.split(regex);
     if (parts.length === 1) return str;
     return parts.map((part, i) =>
-      regex.test(part)
+      i % 2 === 1
         ? <mark key={i} style={{ backgroundColor: '#DBEAFE', color: '#1D4ED8', fontWeight: '700', padding: '0 2px', borderRadius: '2px' }}>{part}</mark>
         : part
     );

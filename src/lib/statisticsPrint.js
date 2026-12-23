@@ -973,8 +973,16 @@ export const printStatistics = ({
     @font-face {
       font-family: 'Pyidaungsu';
       src: url('/assets/fonts/Pyidaungsu.ttf') format('truetype');
-      font-weight: normal;
+      font-weight: 100 500;
       font-style: normal;
+      font-display: swap;
+    }
+    @font-face {
+      font-family: 'Pyidaungsu';
+      src: url('/assets/fonts/Pyidaungsu-Bold.ttf') format('truetype');
+      font-weight: 600 900;
+      font-style: normal;
+      font-display: swap;
     }
     * { box-sizing: border-box; }
     html, body { margin: 0; padding: 0; }
@@ -1212,6 +1220,7 @@ export const printStatistics = ({
 export const printDemographicDashboard = ({
   totalStats, allReligions, allNationalities, allOccupations,
   selectedDistrict, selectedTownship, selectedWard, selectedGroup, selectedVillage,
+  selectedYear, selectedHalf,
   occViewMode = 'category',
 }) => {
   const flagUrl = new URL(taangFlag,  window.location.href).href;
@@ -1225,7 +1234,11 @@ export const printDemographicDashboard = ({
   if (selectedWard)     parts.push(selectedWard);
   if (selectedGroup)    parts.push(selectedGroup);
   if (selectedVillage)  parts.push(selectedVillage);
-  const filterLine = parts.length > 0 ? parts.join(' / ') : 'All Districts';
+  const periodParts = [];
+  if (selectedYear) periodParts.push(`Year: ${selectedYear}`);
+  if (selectedHalf) periodParts.push(selectedHalf === 'H1' ? 'H1 (Jan–Jun)' : selectedHalf === 'H2' ? 'H2 (Jul–Dec)' : selectedHalf);
+  const baseLoc = parts.length > 0 ? parts.join(' / ') : 'All Districts';
+  const filterLine = periodParts.length > 0 ? `${baseLoc} (${periodParts.join(', ')})` : baseLoc;
 
   const total  = totalStats.total  || 0;
   const male   = totalStats.male   || 0;
@@ -1379,8 +1392,16 @@ export const printDemographicDashboard = ({
     @font-face {
       font-family: 'Pyidaungsu';
       src: url('/assets/fonts/Pyidaungsu.ttf') format('truetype');
-      font-weight: normal;
+      font-weight: 100 500;
       font-style: normal;
+      font-display: swap;
+    }
+    @font-face {
+      font-family: 'Pyidaungsu';
+      src: url('/assets/fonts/Pyidaungsu-Bold.ttf') format('truetype');
+      font-weight: 600 900;
+      font-style: normal;
+      font-display: swap;
     }
     * { box-sizing: border-box; }
     html, body { margin: 0; padding: 0; }

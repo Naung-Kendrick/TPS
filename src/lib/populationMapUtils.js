@@ -1,22 +1,57 @@
 // Pure GIS, 3-level choropleth & proportional circle-radius scaling,
-// Ta'ang 7-Township matching, and XSS-safe tooltip utilities.
+// Ta'ang 7-Township GPS coordinates, tile layers, and XSS-safe tooltip utilities.
 
-export const MAP_DEFAULT_CENTER = [23.1, 97.3];
+export const MAP_DEFAULT_CENTER = [23.25, 97.45];
 export const MAP_DEFAULT_ZOOM = 9;
+export const TOWNSHIP_DRILL_ZOOM = 11;
 
 export const GEOJSON_PATHS = {
   townships: '/data/taang_7_townships.json',
   villageTracts: '/data/taang_village_tracts.json',
 };
 
+export const TAANG_TOWNSHIP_COORDS = {
+  Namhsan:   [22.9667, 97.1667],
+  Namkham:   [23.8350, 97.6800],
+  Manton:    [23.2450, 97.1150],
+  Namtu:     [23.0890, 97.4000],
+  Mongwee:   [23.5850, 97.6450],
+  Mongbaw:   [23.7200, 98.1800],
+  Mongngawt: [22.7350, 97.0350],
+};
+
 export const TAANG_7_TOWNSHIPS = [
-  { key: 'Namhsan',   mm: 'နမ့်ဆန် မြို့နယ်',  pcode: 'MMR015016' },
-  { key: 'Namkham',   mm: 'နမ့်ခမ်း မြို့နယ်',  pcode: 'MMR015010' },
-  { key: 'Manton',    mm: 'မန်တုံ မြို့နယ်',    pcode: 'MMR015019' },
-  { key: 'Namtu',     mm: 'နမ္မတူ မြို့နယ်',    pcode: 'MMR015015' },
-  { key: 'Mongwee',   mm: 'မိုင်းဝီး မြို့နယ်',  pcode: '' },
-  { key: 'Mongbaw',   mm: 'မိုင်းဘော် မြို့နယ်', pcode: '' },
-  { key: 'Mongngawt', mm: 'မိုင်းငေါ့ မြို့နယ်', pcode: '' },
+  { key: 'Namhsan',   mm: 'နမ့်ဆန် မြို့နယ်',  pcode: 'MMR015016', coords: TAANG_TOWNSHIP_COORDS.Namhsan },
+  { key: 'Namkham',   mm: 'နမ့်ခမ်း မြို့နယ်',  pcode: 'MMR015010', coords: TAANG_TOWNSHIP_COORDS.Namkham },
+  { key: 'Manton',    mm: 'မန်တုံ မြို့နယ်',    pcode: 'MMR015019', coords: TAANG_TOWNSHIP_COORDS.Manton },
+  { key: 'Namtu',     mm: 'နမ္မတူ မြို့နယ်',    pcode: 'MMR015015', coords: TAANG_TOWNSHIP_COORDS.Namtu },
+  { key: 'Mongwee',   mm: 'မိုင်းဝီး မြို့နယ်',  pcode: '',          coords: TAANG_TOWNSHIP_COORDS.Mongwee },
+  { key: 'Mongbaw',   mm: 'မိုင်းဘော် မြို့နယ်', pcode: '',          coords: TAANG_TOWNSHIP_COORDS.Mongbaw },
+  { key: 'Mongngawt', mm: 'မိုင်းငေါ့ မြို့နယ်', pcode: '',          coords: TAANG_TOWNSHIP_COORDS.Mongngawt },
+];
+
+export const MAP_TILE_LAYERS = [
+  {
+    key: 'standard',
+    label: 'Standard',
+    url: 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
+    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
+    maxZoom: 19,
+  },
+  {
+    key: 'terrain',
+    label: 'Terrain',
+    url: 'https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png',
+    attribution: 'Map data: &copy; OpenStreetMap contributors, SRTM | Map style: &copy; OpenTopoMap (CC-BY-SA)',
+    maxZoom: 17,
+  },
+  {
+    key: 'satellite',
+    label: 'Satellite',
+    url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+    attribution: 'Tiles &copy; Esri &mdash; Source: Esri, Maxar, Earthstar Geographics',
+    maxZoom: 18,
+  },
 ];
 
 export const MAP_METRICS = [
@@ -37,6 +72,10 @@ export const CHOROPLETH_PALETTE = [
   '#EA580C',
   '#991B1B',
 ];
+
+export const TOWNSHIP_ZERO_RADIUS = 10;
+export const TOWNSHIP_MIN_RADIUS = 16;
+export const TOWNSHIP_MAX_RADIUS = 45;
 
 export const CIRCLE_MIN_RADIUS = 6;
 export const CIRCLE_MAX_RADIUS = 24;
@@ -90,7 +129,7 @@ const TOWNSHIP_ALIAS_MAP = new Map([
 
 /**
  * Escapes arbitrary strings before interpolating into Leaflet HTML tooltips
- * to prevent XSS from untrusted GeoJSON properties or database labels.
+ * or DivIcon labels to prevent XSS from untrusted properties or DB strings.
  */
 export function escapeHtml(value) {
   return String(value ?? '')
@@ -117,9 +156,13 @@ export function getTaangTownshipMyanmar(canonicalKey) {
   return match ? match.mm : canonicalKey;
 }
 
+export function getTaangTownshipCoords(canonicalKey) {
+  const canonical = canonicalizeTaangTownship(canonicalKey);
+  return TAANG_TOWNSHIP_COORDS[canonical] || null;
+}
+
 /**
- * Normalizes Myanmar or English Village Tract / Ward names for resilient matching
- * when GeoJSON uses `VT` / `VT_MMR` and DB uses Myanmar group/ward names.
+ * Normalizes Myanmar or English Village Tract / Ward names for resilient matching.
  */
 export function normalizeLocationName(raw) {
   if (!raw || typeof raw !== 'string') return '';
@@ -235,8 +278,20 @@ export function isValidGps(lat, lng) {
 }
 
 /**
- * Computes area-proportional Leaflet CircleMarker radius clamped strictly
- * between CIRCLE_MIN_RADIUS (6px) and CIRCLE_MAX_RADIUS (24px).
+ * Level 1 GPS Bubble Heatmap radius: 10px for 0/unreported, or area-proportional
+ * clamped strictly between 16px and 45px for positive values.
+ */
+export function computeTownshipBubbleRadius(value, maxValue) {
+  const v = Number(value) || 0;
+  if (v <= 0) return TOWNSHIP_ZERO_RADIUS;
+  const max = Math.max(1, Number(maxValue) || 1);
+  const ratio = Math.min(1, v / max);
+  const radius = TOWNSHIP_MIN_RADIUS + Math.sqrt(ratio) * (TOWNSHIP_MAX_RADIUS - TOWNSHIP_MIN_RADIUS);
+  return Math.max(TOWNSHIP_MIN_RADIUS, Math.min(TOWNSHIP_MAX_RADIUS, Math.round(radius * 10) / 10));
+}
+
+/**
+ * Level 3 Village/Ward GPS CircleMarker radius clamped strictly between 6px and 24px.
  */
 export function computeCircleRadius(value, maxValue) {
   const v = Math.max(0, Number(value) || 0);
@@ -369,6 +424,7 @@ export function buildFeatureTooltipHtml({ title, subtitle, pcode, badge, coordsT
   const female = Number(record?.female_count) || 0;
   const malePct = pop > 0 ? ((male / pop) * 100).toFixed(1) : '0.0';
   const femalePct = pop > 0 ? ((female / pop) * 100).toFixed(1) : '0.0';
+  const sexRatio = female > 0 ? ((male / female) * 100).toFixed(1) : '—';
 
   const rowStyle = (key) =>
     key === activeMetricKey
@@ -376,7 +432,7 @@ export function buildFeatureTooltipHtml({ title, subtitle, pcode, badge, coordsT
       : 'display:flex;justify-content:space-between;gap:16px;color:#4B5563;';
 
   return `
-    <div style="font-family:Inter,'Pyidaungsu',sans-serif;min-width:200px;padding:2px;">
+    <div style="font-family:Inter,'Pyidaungsu',sans-serif;min-width:210px;padding:2px;">
       <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
         <div style="font-size:12px;font-weight:700;color:#111827;line-height:1.35;">${escapeHtml(title || 'Unknown Area')}</div>
         ${badge ? `<span style="font-size:9px;font-weight:700;text-transform:uppercase;letter-spacing:0.04em;padding:1px 5px;border:1px solid #D1D5DB;background:#F9FAFB;color:#374151;">${escapeHtml(badge)}</span>` : ''}
@@ -400,8 +456,12 @@ export function buildFeatureTooltipHtml({ title, subtitle, pcode, badge, coordsT
           <span>Female</span>
           <span style="font-family:'JetBrains Mono',monospace;">${escapeHtml(formatNum(female))} (${escapeHtml(femalePct)}%)</span>
         </div>
+        <div style="display:flex;justify-content:space-between;gap:16px;color:#4B5563;margin-top:2px;padding-top:3px;border-top:1px dashed #E5E7EB;">
+          <span>Sex Ratio</span>
+          <span style="font-family:'JetBrains Mono',monospace;">${escapeHtml(sexRatio === '—' ? '—' : `${sexRatio} M/100F`)}</span>
+        </div>
       </div>
-      ${coordsText ? `<div style="margin-top:6px;padding-top:4px;border-top:1px solid #F3F4F6;font-size:9.5px;font-family:'JetBrains Mono',monospace;color:#6B7280;">GPS: ${escapeHtml(coordsText)}</div>` : ''}
+      ${coordsText ? `<div style="margin-top:5px;padding-top:4px;border-top:1px solid #F3F4F6;font-size:9.5px;font-family:'JetBrains Mono',monospace;color:#6B7280;">GPS: ${escapeHtml(coordsText)}</div>` : ''}
     </div>
   `;
 }

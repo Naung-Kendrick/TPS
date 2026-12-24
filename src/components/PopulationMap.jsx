@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
-import { MapContainer, TileLayer, GeoJSON, CircleMarker, Tooltip, useMap } from 'react-leaflet';
+import { MapContainer, TileLayer, GeoJSON, CircleMarker, Marker, Tooltip, useMap } from 'react-leaflet';
 import {
   Map as MapIcon,
   MapPin,
@@ -15,21 +15,29 @@ import {
   RefreshCw,
   Layers,
   Info,
-  AlertTriangle,
+  X,
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import EmptyState from './EmptyState';
 import {
   MAP_DEFAULT_CENTER,
   MAP_DEFAULT_ZOOM,
+  TOWNSHIP_DRILL_ZOOM,
   GEOJSON_PATHS,
   TAANG_7_TOWNSHIPS,
+  MAP_TILE_LAYERS,
   MAP_METRICS,
+  NO_DATA_COLOR,
+  TOWNSHIP_ZERO_RADIUS,
+  TOWNSHIP_MIN_RADIUS,
+  TOWNSHIP_MAX_RADIUS,
   CIRCLE_MIN_RADIUS,
   CIRCLE_MAX_RADIUS,
+  escapeHtml,
   formatNum,
   canonicalizeTaangTownship,
   getTaangTownshipMyanmar,
+  getTaangTownshipCoords,
   getTownshipFeatureProps,
   getVillageTractFeatureProps,
   buildTownshipIndex,
@@ -37,30 +45,51 @@ import {
   buildVillageTractIndex,
   matchVillageTractRecord,
   isValidGps,
+  computeTownshipBubbleRadius,
   computeCircleRadius,
   buildChoroplethScale,
   fetchGeoJsonSafe,
   buildFeatureTooltipHtml,
 } from '../lib/populationMapUtils';
 
-// ── Leaflet viewport controller (smooth fitBounds on drill-down & zoom reset) ─
-const MapViewController = ({ targetBounds, resetTrigger }) => {
+// ── Leaflet viewport controller (fitBounds, smooth flyTo, and zoom reset) ────
+const MapViewController = ({ targetBounds, flyTarget, resetTrigger }) => {
   const map = useMap();
 
   useEffect(() => {
     if (targetBounds && typeof targetBounds.isValid === 'function' && targetBounds.isValid()) {
-      map.fitBounds(targetBounds, { padding: [30, 30], maxZoom: 13, animate: true });
+      map.fitBounds(targetBounds, { padding: [32, 32], maxZoom: 13, animate: true });
     }
   }, [map, targetBounds]);
 
   useEffect(() => {
+    if (flyTarget?.center && Array.isArray(flyTarget.center)) {
+      map.flyTo(flyTarget.center, flyTarget.zoom || TOWNSHIP_DRILL_ZOOM, { duration: 0.85 });
+    }
+  }, [map, flyTarget]);
+
+  useEffect(() => {
     if (resetTrigger > 0) {
-      map.setView(MAP_DEFAULT_CENTER, MAP_DEFAULT_ZOOM, { animate: true });
+      map.flyTo(MAP_DEFAULT_CENTER, MAP_DEFAULT_ZOOM, { duration: 0.75 });
     }
   }, [map, resetTrigger]);
 
   return null;
 };
+
+// ── Non-interactive permanent label icon for GPS Bubble Heatmap mode ─────────
+function createBubbleLabelIcon(name, valueText, hasData, radiusPx) {
+  const topOffset = Math.max(12, Math.round(radiusPx) + 4);
+  return L.divIcon({
+    className: 'tps-bubble-label-wrapper',
+    html: `<div style="transform:translate(-50%, ${topOffset}px);display:inline-flex;align-items:center;gap:5px;white-space:nowrap;background:rgba(255,255,255,0.95);border:1px solid ${hasData ? '#1A1A1A' : '#9CA3AF'};padding:2px 6px;box-shadow:0 2px 6px rgba(0,0,0,0.16);font-family:Inter,'Pyidaungsu',sans-serif;pointer-events:none;">
+      <span style="font-size:10.5px;font-weight:700;color:${hasData ? '#111827' : '#6B7280'};">${escapeHtml(name)}</span>
+      <span style="font-size:10px;font-family:'JetBrains Mono',monospace;font-weight:700;color:${hasData ? '#B91C1C' : '#9CA3AF'};">${escapeHtml(valueText)}</span>
+    </div>`,
+    iconSize: [0, 0],
+    iconAnchor: [0, 0],
+  });
+}
 
 // ── Compact KPI Tile matching TPS minimalist architect aesthetic ──────────────
 const KpiTile = ({ label, value, detail, icon: Icon, accent = '#1A1A1A' }) => (
@@ -105,10 +134,10 @@ const KpiTile = ({ label, value, detail, icon: Icon, accent = '#1A1A1A' }) => (
   </div>
 );
 
-// ── Level 3 Proportional Circle Size Legend ───────────────────────────────────
-const CircleSizeLegend = ({ metricLabel, maxVal, getColor }) => {
+// ── Proportional Circle Legend (shared by Level 1 Bubble Mode & Level 3 GPS) ─
+const CircleScaleLegend = ({ title, maxVal, getColor, radiusFn, maxDisplayDiameter = 44, zeroLabel = null, footnote }) => {
   const sampleValues = useMemo(() => {
-    if (!maxVal || maxVal <= 0) return [0];
+    if (!maxVal || maxVal <= 0) return [];
     if (maxVal <= 10) return [maxVal];
     const mid = Math.max(1, Math.round(maxVal * 0.35));
     const small = Math.max(1, Math.round(maxVal * 0.08));
@@ -129,23 +158,40 @@ const CircleSizeLegend = ({ metricLabel, maxVal, getColor }) => {
           borderBottom: '1px solid #E5E7EB',
         }}
       >
-        {metricLabel} (GPS Markers)
+        {title}
       </div>
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}>
+        {zeroLabel && (
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '10.5px', color: '#4B5563' }}>
+            <div style={{ width: `${maxDisplayDiameter}px`, display: 'flex', justifyContent: 'center', alignItems: 'center', flexShrink: 0 }}>
+              <span
+                style={{
+                  width: '12px',
+                  height: '12px',
+                  borderRadius: '9999px',
+                  backgroundColor: NO_DATA_COLOR,
+                  border: '1px solid #9CA3AF',
+                  display: 'inline-block',
+                }}
+              />
+            </div>
+            <span style={{ fontFamily: 'var(--font-mono)' }}>{zeroLabel}</span>
+          </div>
+        )}
         {sampleValues.map((val) => {
-          const r = computeCircleRadius(val, maxVal);
-          const d = Math.round(r * 2);
+          const r = radiusFn(val, maxVal);
+          const displayD = Math.max(10, Math.min(maxDisplayDiameter, Math.round(r * 1.15)));
           return (
-            <div key={val} style={{ display: 'flex', alignItems: 'center', gap: '10px', fontSize: '10.5px', color: '#374151' }}>
-              <div style={{ width: `${CIRCLE_MAX_RADIUS * 2}px`, display: 'flex', justifyContent: 'center', alignItems: 'center', flexShrink: 0 }}>
+            <div key={val} style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '10.5px', color: '#374151' }}>
+              <div style={{ width: `${maxDisplayDiameter}px`, display: 'flex', justifyContent: 'center', alignItems: 'center', flexShrink: 0 }}>
                 <span
                   style={{
-                    width: `${d}px`,
-                    height: `${d}px`,
+                    width: `${displayD}px`,
+                    height: `${displayD}px`,
                     borderRadius: '9999px',
                     backgroundColor: getColor(val),
                     border: '1.5px solid #1A1A1A',
-                    opacity: 0.85,
+                    opacity: 0.88,
                     display: 'inline-block',
                   }}
                 />
@@ -155,29 +201,32 @@ const CircleSizeLegend = ({ metricLabel, maxVal, getColor }) => {
           );
         })}
       </div>
-      <div style={{ fontSize: '9.5px', color: '#6B7280', marginTop: '7px', paddingTop: '5px', borderTop: '1px solid #F3F4F6' }}>
-        Radius scaled {CIRCLE_MIN_RADIUS}px – {CIRCLE_MAX_RADIUS}px
-      </div>
+      {footnote && (
+        <div style={{ fontSize: '9.5px', color: '#6B7280', marginTop: '7px', paddingTop: '5px', borderTop: '1px solid #F3F4F6' }}>
+          {footnote}
+        </div>
+      )}
     </div>
   );
 };
 
 // ── Main 3-Level Interactive Population Map Component ────────────────────────
 const PopulationMap = ({ user }) => {
-  // Active metric
+  // Active metric & basemap tile layer
   const [activeMetric, setActiveMetric] = useState('total_population');
+  const [tileKey, setTileKey] = useState('standard');
+  const [bannerDismissed, setBannerDismissed] = useState(false);
 
-  // 3-level drill-down navigation state
-  // Level 1: selectedTownship = null, selectedVt = null
-  // Level 2: selectedTownship = { key, nameMm, bounds }, selectedVt = null
-  // Level 3: selectedTownship = {...}, selectedVt = { vtPcode, vtName, isTown, feature, bounds }
+  // 3-level drill-down state
   const [selectedTownship, setSelectedTownship] = useState(null);
   const [selectedVt, setSelectedVt] = useState(null);
   const [targetBounds, setTargetBounds] = useState(null);
+  const [flyTarget, setFlyTarget] = useState(null);
   const [resetTrigger, setResetTrigger] = useState(0);
+  const [vtDrawerOpen, setVtDrawerOpen] = useState(true);
   const [unmappedDrawerOpen, setUnmappedDrawerOpen] = useState(true);
 
-  // Level 1, 2, 3 RPC data states
+  // RPC states
   const [townshipStats, setTownshipStats] = useState([]);
   const [loadingL1, setLoadingL1] = useState(true);
   const [errorL1, setErrorL1] = useState(null);
@@ -190,13 +239,17 @@ const PopulationMap = ({ user }) => {
   const [loadingL3, setLoadingL3] = useState(false);
   const [errorL3, setErrorL3] = useState(null);
 
-  // GeoJSON asset states (loaded asynchronously from public/data/)
+  // Optional MIMU GeoJSON boundary states (auto-upgrades Bubble Mode -> Polygon Mode when present)
   const [townshipGeo, setTownshipGeo] = useState({ status: 'loading', data: null, error: null });
   const [vtGeo, setVtGeo] = useState({ status: 'idle', data: null, error: null });
 
   const geoJsonLayerRef = useRef(null);
 
   const currentLevel = selectedVt ? 3 : selectedTownship ? 2 : 1;
+  const activeTile = useMemo(
+    () => MAP_TILE_LAYERS.find((t) => t.key === tileKey) || MAP_TILE_LAYERS[0],
+    [tileKey]
+  );
 
   // ── 1. RPC Fetchers ──────────────────────────────────────────────────────
   const fetchTownships = useCallback(async () => {
@@ -245,10 +298,11 @@ const PopulationMap = ({ user }) => {
       const rows = Array.isArray(data) ? data : [];
       setVillageStats(rows);
 
-      // If no polygon bounds were available, fit map to valid GPS markers
       const gpsPoints = rows.filter((r) => isValidGps(r.lat, r.lng)).map((r) => [Number(r.lat), Number(r.lng)]);
-      if (gpsPoints.length > 0) {
-        setTargetBounds((prev) => prev || L.latLngBounds(gpsPoints));
+      if (gpsPoints.length === 1) {
+        setFlyTarget({ center: gpsPoints[0], zoom: 13, ts: Date.now() });
+      } else if (gpsPoints.length > 1) {
+        setTargetBounds(L.latLngBounds(gpsPoints));
       }
     } catch (err) {
       console.error('get_population_by_village_ward error:', err);
@@ -259,7 +313,7 @@ const PopulationMap = ({ user }) => {
     }
   }, []);
 
-  // ── 2. Async GeoJSON Loaders (from public/data/) ─────────────────────────
+  // ── 2. Async GeoJSON Loaders (never blocks map rendering) ────────────────
   const loadTownshipGeo = useCallback(async (signal) => {
     setTownshipGeo({ status: 'loading', data: null, error: null });
     try {
@@ -268,7 +322,7 @@ const PopulationMap = ({ user }) => {
       setTownshipGeo({ status: res.status, data: res.data, error: res.error || null });
     } catch (err) {
       if (err?.name === 'AbortError') return;
-      setTownshipGeo({ status: 'error', data: null, error: err?.message || 'Failed to load Township GeoJSON.' });
+      setTownshipGeo({ status: 'missing', data: null, error: null });
     }
   }, []);
 
@@ -278,8 +332,8 @@ const PopulationMap = ({ user }) => {
     try {
       const res = await fetchGeoJsonSafe(GEOJSON_PATHS.villageTracts);
       setVtGeo({ status: res.status, data: res.data, error: res.error || null });
-    } catch (err) {
-      setVtGeo({ status: 'error', data: null, error: err?.message || 'Failed to load Village Tract GeoJSON.' });
+    } catch {
+      setVtGeo({ status: 'missing', data: null, error: null });
     }
   }, [vtGeo.status]);
 
@@ -294,13 +348,24 @@ const PopulationMap = ({ user }) => {
   const townshipIndex = useMemo(() => buildTownshipIndex(townshipStats), [townshipStats]);
   const vtIndex = useMemo(() => buildVillageTractIndex(vtStats), [vtStats]);
 
-  // Display all 7 Ta'ang townships in Level 1 table (with 0s for townships not yet uploaded,
-  // unless user is restricted to a single township)
+  // All 7 Ta'ang townships (or scoped subset for single-township admins)
   const level1Rows = useMemo(() => {
     const isRestrictedTownship = user?.access_level === 'township' || user?.access_level === 'sub_township';
     if (isRestrictedTownship) {
-      return townshipStats;
+      const allowedKeys = new Set(
+        (user.allowed_townships || []).map((t) => canonicalizeTaangTownship(t).toLowerCase()).filter(Boolean)
+      );
+      if (townshipStats.length > 0) return townshipStats;
+      return TAANG_7_TOWNSHIPS.filter((t) => allowedKeys.has(t.key.toLowerCase())).map((t) => ({
+        township_name: t.key,
+        township_name_mm: t.mm,
+        total_population: 0,
+        male_count: 0,
+        female_count: 0,
+        household_count: 0,
+      }));
     }
+
     const merged = TAANG_7_TOWNSHIPS.map((t) => {
       const found = townshipIndex.get(t.key.toLowerCase());
       return found || {
@@ -312,14 +377,16 @@ const PopulationMap = ({ user }) => {
         household_count: 0,
       };
     });
-    // Include any extra townships returned by DB outside the 7 canonical names
+
     const knownKeys = new Set(TAANG_7_TOWNSHIPS.map((t) => t.key.toLowerCase()));
     for (const row of townshipStats) {
       const k = canonicalizeTaangTownship(row.township_name || '').toLowerCase();
       if (k && !knownKeys.has(k)) merged.push(row);
     }
     return merged.sort((a, b) => (Number(b[activeMetric]) || 0) - (Number(a[activeMetric]) || 0));
-  }, [townshipStats, townshipIndex, user?.access_level, activeMetric]);
+  }, [townshipStats, townshipIndex, user?.access_level, user?.allowed_townships, activeMetric]);
+
+  const hasTownshipPolygons = townshipGeo.status === 'ok' && Boolean(townshipGeo.data?.features?.length);
 
   const filteredVtGeo = useMemo(() => {
     if (!selectedTownship || vtGeo.status !== 'ok' || !vtGeo.data) return null;
@@ -330,6 +397,8 @@ const PopulationMap = ({ user }) => {
     });
     return { type: 'FeatureCollection', features };
   }, [selectedTownship, vtGeo]);
+
+  const hasVtPolygons = Boolean(filteredVtGeo?.features?.length);
 
   const level3BackdropGeo = useMemo(() => {
     if (!selectedVt) return null;
@@ -346,7 +415,6 @@ const PopulationMap = ({ user }) => {
     return null;
   }, [selectedVt, filteredVtGeo]);
 
-  // Split Level 3 villages into GPS-mapped vs unmapped (no lat/lng)
   const { mappedVillages, unmappedVillages } = useMemo(() => {
     const mapped = [];
     const unmapped = [];
@@ -378,7 +446,7 @@ const PopulationMap = ({ user }) => {
     return { ...totals, malePct, femalePct, sexRatio, avgHhSize };
   }, [activeRecords]);
 
-  // Dynamic color & radius scale for current level & active metric
+  // Dynamic choropleth/bubble color & radius scale
   const choroplethScale = useMemo(() => {
     const values = activeRecords.map((r) => Number(r?.[activeMetric]) || 0);
     return buildChoroplethScale(values);
@@ -393,11 +461,20 @@ const PopulationMap = ({ user }) => {
   const drillToTownship = useCallback(
     (info) => {
       if (!info?.key) return;
-      setSelectedTownship(info);
+      const coords = info.coords || getTaangTownshipCoords(info.key);
+      setSelectedTownship({ ...info, coords });
       setSelectedVt(null);
       setVillageStats([]);
       setErrorL3(null);
-      if (info.bounds) setTargetBounds(info.bounds);
+      setVtDrawerOpen(true);
+
+      if (info.bounds) {
+        setFlyTarget(null);
+        setTargetBounds(info.bounds);
+      } else if (coords) {
+        setTargetBounds(null);
+        setFlyTarget({ center: coords, zoom: TOWNSHIP_DRILL_ZOOM, ts: Date.now() });
+      }
       fetchVillageTracts(info.key);
       ensureVtGeo();
     },
@@ -409,8 +486,12 @@ const PopulationMap = ({ user }) => {
       if (!vtInfo?.vtPcode) return;
       setSelectedVt(vtInfo);
       setUnmappedDrawerOpen(true);
-      if (vtInfo.bounds) setTargetBounds(vtInfo.bounds);
-      else setTargetBounds(null);
+      if (vtInfo.bounds) {
+        setFlyTarget(null);
+        setTargetBounds(vtInfo.bounds);
+      } else {
+        setTargetBounds(null);
+      }
       fetchVillagesWards(vtInfo.vtPcode);
     },
     [fetchVillagesWards]
@@ -424,6 +505,7 @@ const PopulationMap = ({ user }) => {
     setErrorL2(null);
     setErrorL3(null);
     setTargetBounds(null);
+    setFlyTarget(null);
     setResetTrigger((n) => n + 1);
   }, []);
 
@@ -432,9 +514,11 @@ const PopulationMap = ({ user }) => {
     setVillageStats([]);
     setErrorL3(null);
     if (selectedTownship?.bounds) {
+      setFlyTarget(null);
       setTargetBounds(selectedTownship.bounds);
-    } else {
+    } else if (selectedTownship?.coords) {
       setTargetBounds(null);
+      setFlyTarget({ center: selectedTownship.coords, zoom: TOWNSHIP_DRILL_ZOOM, ts: Date.now() });
     }
   }, [selectedTownship]);
 
@@ -448,14 +532,13 @@ const PopulationMap = ({ user }) => {
     }
   }, [currentLevel, selectedVt, selectedTownship, fetchVillagesWards, fetchVillageTracts, fetchTownships]);
 
-  // Companion table row drill-down (works both with and without GeoJSON polygons)
   const handleTableRowClick = useCallback(
     (row) => {
       if (currentLevel === 1) {
         const key = canonicalizeTaangTownship(row.township_name || row.township_name_mm || '');
         if (!key) return;
         let bounds = null;
-        if (townshipGeo.status === 'ok' && townshipGeo.data) {
+        if (hasTownshipPolygons) {
           const feat = townshipGeo.data.features.find(
             (f) => getTownshipFeatureProps(f).canonical.toLowerCase() === key.toLowerCase()
           );
@@ -466,6 +549,7 @@ const PopulationMap = ({ user }) => {
         drillToTownship({
           key,
           nameMm: row.township_name_mm || getTaangTownshipMyanmar(key),
+          coords: getTaangTownshipCoords(key),
           bounds,
         });
       } else if (currentLevel === 2) {
@@ -473,11 +557,12 @@ const PopulationMap = ({ user }) => {
         if (!vtPcode) return;
         let matchedFeature = null;
         let bounds = null;
-        if (filteredVtGeo?.features?.length) {
-          matchedFeature = filteredVtGeo.features.find((f) => {
-            const matched = matchVillageTractRecord(f, vtIndex);
-            return matched && matched.vt_pcode === vtPcode;
-          }) || null;
+        if (hasVtPolygons) {
+          matchedFeature =
+            filteredVtGeo.features.find((f) => {
+              const matched = matchVillageTractRecord(f, vtIndex);
+              return matched && matched.vt_pcode === vtPcode;
+            }) || null;
           if (matchedFeature) {
             try { bounds = L.geoJSON(matchedFeature).getBounds(); } catch { bounds = null; }
           }
@@ -491,10 +576,10 @@ const PopulationMap = ({ user }) => {
         });
       }
     },
-    [currentLevel, townshipGeo, filteredVtGeo, vtIndex, drillToTownship, drillToVillageTract]
+    [currentLevel, hasTownshipPolygons, townshipGeo, hasVtPolygons, filteredVtGeo, vtIndex, drillToTownship, drillToVillageTract]
   );
 
-  // ── 5. Leaflet Polygon Styling & Interactions (Levels 1 & 2) ─────────────
+  // ── 5. Leaflet Polygon Styling & Interactions (when GeoJSON exists) ──────
   const stylePolygon = useCallback(
     (feature) => {
       if (currentLevel === 3) {
@@ -557,6 +642,7 @@ const PopulationMap = ({ user }) => {
             drillToTownship({
               key: canonical,
               nameMm: subtitle || getTaangTownshipMyanmar(canonical),
+              coords: getTaangTownshipCoords(canonical),
               bounds,
             });
           },
@@ -605,15 +691,12 @@ const PopulationMap = ({ user }) => {
     [currentLevel, townshipIndex, vtIndex, activeMetric, drillToTownship, drillToVillageTract]
   );
 
-  // Active polygon layer to render inside MapContainer
+  // Active polygon GeoJSON (when present)
   const activePolygonData = useMemo(() => {
-    if (currentLevel === 1) {
-      return townshipGeo.status === 'ok' ? townshipGeo.data : null;
-    }
+    if (currentLevel === 1) return hasTownshipPolygons ? townshipGeo.data : null;
     if (currentLevel === 2) {
-      if (filteredVtGeo?.features?.length) return filteredVtGeo;
-      // Fallback: show selected Township outline if VT GeoJSON is missing
-      if (townshipGeo.status === 'ok' && townshipGeo.data && selectedTownship?.key) {
+      if (hasVtPolygons) return filteredVtGeo;
+      if (hasTownshipPolygons && selectedTownship?.key) {
         const match = townshipGeo.data.features.filter(
           (f) => getTownshipFeatureProps(f).canonical.toLowerCase() === selectedTownship.key.toLowerCase()
         );
@@ -621,20 +704,20 @@ const PopulationMap = ({ user }) => {
       }
       return null;
     }
-    // Level 3: lightly outlined selected Village Tract boundary backdrop
     return level3BackdropGeo;
-  }, [currentLevel, townshipGeo, filteredVtGeo, selectedTownship, level3BackdropGeo]);
+  }, [currentLevel, hasTownshipPolygons, townshipGeo, hasVtPolygons, filteredVtGeo, selectedTownship, level3BackdropGeo]);
 
   const geoLayerKey = `L${currentLevel}-${selectedTownship?.key || 'all'}-${selectedVt?.vtPcode || 'none'}-${activeMetric}-${activeRecords.length}-${vtGeo.status}`;
 
+  const isBubbleFallbackL1 = currentLevel === 1 && !hasTownshipPolygons;
+  const isBubbleFallbackL2 = currentLevel === 2 && !hasVtPolygons;
+  const showModeBanner =
+    !bannerDismissed &&
+    townshipGeo.status !== 'loading' &&
+    (!hasTownshipPolygons || (currentLevel === 2 && vtGeo.status === 'missing'));
+
   const isBusy = loadingL1 || loadingL2 || loadingL3;
   const activeRpcError = currentLevel === 3 ? errorL3 : currentLevel === 2 ? errorL2 : errorL1;
-
-  // Decide whether to show the Leaflet MapCanvas or the missing-GeoJSON setup card
-  // Note: At Level 3, if we have valid GPS points we can render the map even without GeoJSON!
-  const showMissingGeoCard =
-    (townshipGeo.status === 'missing' || townshipGeo.status === 'error') &&
-    !(currentLevel === 3 && mappedVillages.length > 0);
 
   const scopeBadgeText = useMemo(() => {
     if (user?.access_level === 'township' || user?.access_level === 'sub_township') {
@@ -643,7 +726,7 @@ const PopulationMap = ({ user }) => {
     if (user?.access_level === 'district' || user?.access_level === 'viewer') {
       return (user.allowed_districts || []).join(', ') || 'District Scope';
     }
-    return '7 Ta\'ang Administrative Townships';
+    return "7 Ta'ang Administrative Townships";
   }, [user]);
 
   return (
@@ -656,16 +739,20 @@ const PopulationMap = ({ user }) => {
           box-shadow: 0 8px 20px rgba(0, 0, 0, 0.14);
           padding: 8px 10px;
         }
+        .tps-bubble-label-wrapper {
+          background: transparent !important;
+          border: none !important;
+        }
         .leaflet-container {
           font-family: 'Inter', 'Pyidaungsu', system-ui, sans-serif;
-          background: #F3F4F6;
+          background: #E5E7EB;
         }
       `}</style>
 
       {/* ── Page Header ─────────────────────────────────────────────────────── */}
       <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
         <div>
-          <div className="flex items-center gap-2 mb-1">
+          <div className="flex flex-wrap items-center gap-2 mb-1">
             <MapIcon size={18} color="#1A1A1A" strokeWidth={1.8} />
             <h2 style={{ fontSize: '20px', margin: 0, color: '#1A1A1A', fontWeight: '500', letterSpacing: '0.02em' }}>
               POPULATION MAP
@@ -684,9 +771,23 @@ const PopulationMap = ({ user }) => {
             >
               Level {currentLevel} / 3
             </span>
+            <span
+              style={{
+                fontSize: '9.5px',
+                fontWeight: '600',
+                padding: '2px 7px',
+                border: '1px solid #D1D5DB',
+                backgroundColor: '#F9FAFB',
+                color: '#4B5563',
+                letterSpacing: '0.04em',
+                textTransform: 'uppercase',
+              }}
+            >
+              {hasTownshipPolygons ? 'Polygon Choropleth' : 'GPS Bubble Heatmap'}
+            </span>
           </div>
           <p style={{ margin: 0, color: '#737373', fontSize: '11px', fontWeight: '500', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-            3-Level Drill-Down Choropleth &amp; GPS Village Map · {scopeBadgeText}
+            3-Level Drill-Down Heatmap &amp; GPS Map · {scopeBadgeText}
           </p>
         </div>
 
@@ -762,14 +863,14 @@ const PopulationMap = ({ user }) => {
         />
       </div>
 
-      {/* ── Breadcrumb + Back Button + Metric Switcher ─────────────────────── */}
+      {/* ── Breadcrumb + Back Button + Metric & Tile Switchers ─────────────── */}
       <div
         style={{
           backgroundColor: '#FFFFFF',
           border: '1px solid #E5E7EB',
           padding: '14px 16px',
         }}
-        className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3"
+        className="flex flex-col xl:flex-row xl:items-center xl:justify-between gap-3"
       >
         {/* Left: Back button & interactive 3-level Breadcrumb */}
         <div className="flex flex-wrap items-center gap-2">
@@ -849,35 +950,104 @@ const PopulationMap = ({ user }) => {
           </nav>
         </div>
 
-        {/* Right: Metric Switcher */}
-        <div className="flex flex-wrap items-center gap-1.5">
-          <span style={{ fontSize: '10px', fontWeight: '600', color: '#737373', textTransform: 'uppercase', letterSpacing: '0.05em', marginRight: '4px' }}>
-            Metric:
-          </span>
-          {MAP_METRICS.map((m) => {
-            const active = activeMetric === m.key;
-            return (
-              <button
-                key={m.key}
-                type="button"
-                onClick={() => setActiveMetric(m.key)}
-                style={{
-                  padding: '6px 11px',
-                  fontSize: '11px',
-                  fontWeight: active ? '600' : '500',
-                  border: active ? '1px solid #1A1A1A' : '1px solid #E5E7EB',
-                  backgroundColor: active ? '#1A1A1A' : '#FFFFFF',
-                  color: active ? '#FFFFFF' : '#4B5563',
-                  cursor: 'pointer',
-                  letterSpacing: '0.02em',
-                }}
-              >
-                {m.label}
-              </button>
-            );
-          })}
+        {/* Right: Metric Switcher + Map Tile Switcher */}
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="flex flex-wrap items-center gap-1">
+            <span style={{ fontSize: '10px', fontWeight: '600', color: '#737373', textTransform: 'uppercase', letterSpacing: '0.05em', marginRight: '3px' }}>
+              Metric:
+            </span>
+            {MAP_METRICS.map((m) => {
+              const active = activeMetric === m.key;
+              return (
+                <button
+                  key={m.key}
+                  type="button"
+                  onClick={() => setActiveMetric(m.key)}
+                  style={{
+                    padding: '5px 10px',
+                    fontSize: '11px',
+                    fontWeight: active ? '600' : '500',
+                    border: active ? '1px solid #1A1A1A' : '1px solid #E5E7EB',
+                    backgroundColor: active ? '#1A1A1A' : '#FFFFFF',
+                    color: active ? '#FFFFFF' : '#4B5563',
+                    cursor: 'pointer',
+                  }}
+                >
+                  {m.label}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="flex items-center gap-1 border-l border-gray-200 pl-3">
+            <span style={{ fontSize: '10px', fontWeight: '600', color: '#737373', textTransform: 'uppercase', letterSpacing: '0.05em', marginRight: '3px' }}>
+              Map:
+            </span>
+            {MAP_TILE_LAYERS.map((t) => {
+              const active = tileKey === t.key;
+              return (
+                <button
+                  key={t.key}
+                  type="button"
+                  onClick={() => setTileKey(t.key)}
+                  style={{
+                    padding: '5px 9px',
+                    fontSize: '10.5px',
+                    fontWeight: active ? '600' : '500',
+                    border: active ? '1px solid #1A1A1A' : '1px solid #E5E7EB',
+                    backgroundColor: active ? '#F3F4F6' : '#FFFFFF',
+                    color: active ? '#111827' : '#6B7280',
+                    cursor: 'pointer',
+                  }}
+                >
+                  {t.label}
+                </button>
+              );
+            })}
+          </div>
         </div>
       </div>
+
+      {/* ── Non-blocking, Dismissible Mode Info Banner ─────────────────────── */}
+      {showModeBanner && (
+        <div
+          style={{
+            border: '1px solid #BFDBFE',
+            backgroundColor: '#EFF6FF',
+            padding: '9px 14px',
+            fontSize: '11.5px',
+            color: '#1E3A8A',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: '12px',
+          }}
+        >
+          <div className="flex items-center gap-2">
+            <Info size={14} className="shrink-0 text-blue-700" />
+            <span>
+              <strong>GPS Bubble Heatmap Mode:</strong> Showing live interactive markers for all 7 Ta&apos;ang townships.
+              Place <code style={{ fontFamily: 'var(--font-mono)', fontSize: '11px' }}>public/data/taang_7_townships.json</code> and{' '}
+              <code style={{ fontFamily: 'var(--font-mono)', fontSize: '11px' }}>public/data/taang_village_tracts.json</code> to automatically upgrade to Polygon Choropleth Mode.
+            </span>
+          </div>
+          <button
+            type="button"
+            aria-label="Dismiss map mode notice"
+            onClick={() => setBannerDismissed(true)}
+            style={{
+              border: 'none',
+              background: 'none',
+              padding: '2px',
+              color: '#1E40AF',
+              cursor: 'pointer',
+              flexShrink: 0,
+            }}
+          >
+            <X size={14} />
+          </button>
+        </div>
+      )}
 
       {/* ── RPC Error Banner (with Retry) ──────────────────────────────────── */}
       {activeRpcError && (
@@ -892,7 +1062,7 @@ const PopulationMap = ({ user }) => {
         </div>
       )}
 
-      {/* ── Map Canvas Card ────────────────────────────────────────────────── */}
+      {/* ── Live Interactive Leaflet Map Canvas (ALWAYS RENDERED) ──────────── */}
       <div
         style={{
           position: 'relative',
@@ -901,148 +1071,82 @@ const PopulationMap = ({ user }) => {
           overflow: 'hidden',
         }}
       >
-        {showMissingGeoCard ? (
-          <div className="p-6 sm:p-10 flex flex-col items-center justify-center text-center min-h-[380px] bg-[#FAFAFA]">
-            <div
-              style={{
-                width: '48px',
-                height: '48px',
-                border: '1px solid #1A1A1A',
-                backgroundColor: '#FFFFFF',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                marginBottom: '14px',
-              }}
-            >
-              {townshipGeo.status === 'error' ? (
-                <AlertTriangle size={22} color="#B91C1C" />
-              ) : (
-                <MapIcon size={22} color="#1A1A1A" />
-              )}
-            </div>
-            <h3 style={{ fontSize: '15px', fontWeight: '600', color: '#1A1A1A', margin: '0 0 8px 0' }}>
-              {townshipGeo.status === 'error'
-                ? 'Could Not Parse GeoJSON Boundary File'
-                : 'Ta\'ang 7-Township GeoJSON Boundary Files Required'}
-            </h3>
-            <p style={{ fontSize: '12px', color: '#4B5563', maxWidth: '600px', margin: '0 0 16px 0', lineHeight: 1.6 }}>
-              {townshipGeo.status === 'error'
-                ? townshipGeo.error
-                : 'Place the Ta\'ang 7-Township and Village Tract GeoJSON files in public/data/ to render the Choropleth polygon layers. Meanwhile, live 3-level drill-down data is already active in the KPI strip and clickable summary table below.'}
-            </p>
-            <div
-              style={{
-                textAlign: 'left',
-                backgroundColor: '#FFFFFF',
-                border: '1px solid #E5E7EB',
-                padding: '14px 18px',
-                maxWidth: '580px',
-                width: '100%',
-                fontSize: '11.5px',
-                color: '#1F2937',
-              }}
-            >
-              <div style={{ fontWeight: '700', fontSize: '10px', textTransform: 'uppercase', letterSpacing: '0.06em', color: '#737373', marginBottom: '8px' }}>
-                Required File Paths
-              </div>
-              <div style={{ fontFamily: 'var(--font-mono)', fontSize: '11px', marginBottom: '4px' }}>
-                1. public/data/taang_7_townships.json
-              </div>
-              <div style={{ fontFamily: 'var(--font-mono)', fontSize: '11px', marginBottom: '10px' }}>
-                2. public/data/taang_village_tracts.json
-              </div>
-              <div style={{ fontSize: '11px', color: '#6B7280', borderTop: '1px solid #F3F4F6', paddingTop: '8px', lineHeight: 1.55 }}>
-                Expected properties:{' '}
-                <code style={{ fontFamily: 'var(--font-mono)' }}>taang_township</code> (one of{' '}
-                <em>Namhsan, Namkham, Manton, Namtu, Mongwee, Mongbaw, Mongngawt</em>) in both files, plus{' '}
-                <code style={{ fontFamily: 'var(--font-mono)' }}>VT_PCODE</code>,{' '}
-                <code style={{ fontFamily: 'var(--font-mono)' }}>VT</code>, and optional{' '}
-                <code style={{ fontFamily: 'var(--font-mono)' }}>VT_MMR</code> in{' '}
-                <code style={{ fontFamily: 'var(--font-mono)' }}>taang_village_tracts.json</code>.
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={() => loadTownshipGeo()}
-              style={{
-                marginTop: '16px',
-                padding: '8px 16px',
-                backgroundColor: '#1A1A1A',
-                color: '#FFFFFF',
-                border: '1px solid #1A1A1A',
-                fontSize: '11px',
-                fontWeight: '600',
-                textTransform: 'uppercase',
-                letterSpacing: '0.05em',
-                cursor: 'pointer',
-              }}
-            >
-              Reload GeoJSON Files
-            </button>
-          </div>
-        ) : (
-          <div className="relative w-full h-[460px] sm:h-[560px] xl:h-[640px]">
-            <MapContainer
-              center={MAP_DEFAULT_CENTER}
-              zoom={MAP_DEFAULT_ZOOM}
-              scrollWheelZoom
-              style={{ width: '100%', height: '100%', zIndex: 1 }}
-            >
-              <TileLayer
-                attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
-                url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
+        <div className="relative w-full h-[560px] xl:h-[620px]" style={{ minHeight: '550px' }}>
+          <MapContainer
+            center={MAP_DEFAULT_CENTER}
+            zoom={MAP_DEFAULT_ZOOM}
+            scrollWheelZoom
+            style={{ width: '100%', height: '100%', minHeight: '550px', zIndex: 1 }}
+          >
+            <TileLayer
+              key={activeTile.key}
+              attribution={activeTile.attribution}
+              url={activeTile.url}
+              maxZoom={activeTile.maxZoom}
+            />
+            <MapViewController targetBounds={targetBounds} flyTarget={flyTarget} resetTrigger={resetTrigger} />
+
+            {/* Polygon Choropleth Layer (Levels 1 & 2 when GeoJSON exists, or Level 3 boundary backdrop) */}
+            {activePolygonData && (
+              <GeoJSON
+                ref={geoJsonLayerRef}
+                key={geoLayerKey}
+                data={activePolygonData}
+                style={stylePolygon}
+                onEachFeature={onEachPolygon}
               />
-              <MapViewController targetBounds={targetBounds} resetTrigger={resetTrigger} />
+            )}
 
-              {/* Levels 1 & 2 Choropleth Polygons, or Level 3 light boundary backdrop */}
-              {activePolygonData && (
-                <GeoJSON
-                  ref={geoJsonLayerRef}
-                  key={geoLayerKey}
-                  data={activePolygonData}
-                  style={stylePolygon}
-                  onEachFeature={onEachPolygon}
-                />
-              )}
+            {/* LEVEL 1 FALLBACK: Proportional GPS Bubble Heatmap for the 7 Ta'ang Townships */}
+            {isBubbleFallbackL1 &&
+              level1Rows.map((row) => {
+                const key = canonicalizeTaangTownship(row.township_name || row.township_name_mm || '');
+                const coords = getTaangTownshipCoords(key);
+                if (!coords) return null;
 
-              {/* Level 3: Proportional GPS CircleMarkers for Villages & Wards */}
-              {currentLevel === 3 &&
-                mappedVillages.map((row, idx) => {
-                  const metricVal = Number(row[activeMetric]) || 0;
-                  const radius = computeCircleRadius(metricVal, choroplethScale.maxVal);
-                  const fillColor = choroplethScale.getColor(metricVal);
-                  const lat = Number(row.lat);
-                  const lng = Number(row.lng);
-                  const tooltipHtml = buildFeatureTooltipHtml({
-                    title: row.village_name || row.village_pcode || 'Village',
-                    pcode: row.village_pcode || '',
-                    badge: row.is_ward ? 'Ward' : 'Village',
-                    coordsText: `${lat.toFixed(5)}, ${lng.toFixed(5)}`,
-                    record: row,
-                    activeMetricKey: activeMetric,
-                  });
+                const metricVal = Number(row[activeMetric]) || 0;
+                const hasData = metricVal > 0;
+                const radius = computeTownshipBubbleRadius(metricVal, choroplethScale.maxVal);
+                const fillColor = choroplethScale.getColor(metricVal);
+                const nameMm = row.township_name_mm || getTaangTownshipMyanmar(key);
+                const tooltipHtml = buildFeatureTooltipHtml({
+                  title: key,
+                  subtitle: nameMm !== key ? nameMm : '',
+                  badge: hasData ? 'Click to Drill Down' : 'No Data Yet',
+                  coordsText: `${coords[0].toFixed(4)}, ${coords[1].toFixed(4)}`,
+                  record: row,
+                  activeMetricKey: activeMetric,
+                });
 
-                  return (
+                return (
+                  <React.Fragment key={`ts-bubble-${key}`}>
                     <CircleMarker
-                      key={`${row.village_pcode || row.village_name}-${idx}`}
-                      center={[lat, lng]}
+                      center={coords}
                       radius={radius}
                       pathOptions={{
                         fillColor,
-                        fillOpacity: 0.85,
-                        color: row.is_ward ? '#111827' : '#7C2D12',
-                        weight: row.is_ward ? 2 : 1.5,
+                        fillOpacity: hasData ? 0.8 : 0.65,
+                        color: hasData ? '#7C2D12' : '#6B7280',
+                        weight: hasData ? 2 : 1.5,
                       }}
                       eventHandlers={{
                         mouseover: (e) => {
-                          e.target.setStyle({ weight: 3, fillOpacity: 0.96 });
+                          e.target.setStyle({ weight: 3.5, color: '#111827', fillOpacity: 0.94 });
                           e.target.bringToFront();
                         },
                         mouseout: (e) => {
                           e.target.setStyle({
-                            weight: row.is_ward ? 2 : 1.5,
-                            fillOpacity: 0.85,
+                            weight: hasData ? 2 : 1.5,
+                            color: hasData ? '#7C2D12' : '#6B7280',
+                            fillOpacity: hasData ? 0.8 : 0.65,
+                          });
+                        },
+                        click: () => {
+                          drillToTownship({
+                            key,
+                            nameMm,
+                            coords,
+                            bounds: null,
                           });
                         },
                       }}
@@ -1051,222 +1155,384 @@ const PopulationMap = ({ user }) => {
                         <div dangerouslySetInnerHTML={{ __html: tooltipHtml }} />
                       </Tooltip>
                     </CircleMarker>
-                  );
-                })}
-            </MapContainer>
 
-            {/* Missing Village Tract GeoJSON non-blocking notice during Level 2 */}
-            {currentLevel === 2 && vtGeo.status === 'missing' && (
-              <div
-                style={{
-                  position: 'absolute',
-                  top: '12px',
-                  left: '50%',
-                  transform: 'translateX(-50%)',
-                  zIndex: 450,
-                  backgroundColor: '#FFFBEB',
-                  border: '1px solid #F59E0B',
-                  padding: '8px 14px',
-                  fontSize: '11px',
-                  color: '#92400E',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '8px',
-                  maxWidth: '90%',
-                  boxShadow: '0 4px 12px rgba(0,0,0,0.08)',
-                }}
-              >
-                <Info size={14} className="shrink-0" />
-                <span>
-                  <code style={{ fontFamily: 'var(--font-mono)' }}>public/data/taang_village_tracts.json</code> not found. Click any Village Tract in the table below to drill down to Level 3.
-                </span>
-              </div>
-            )}
+                    {/* Permanent clean label showing Township Name & active metric count */}
+                    <Marker
+                      position={coords}
+                      interactive={false}
+                      icon={createBubbleLabelIcon(key, formatNum(metricVal), hasData, radius)}
+                    />
+                  </React.Fragment>
+                );
+              })}
 
-            {/* Loading Spinner Overlay */}
-            {(isBusy || townshipGeo.status === 'loading' || vtGeo.status === 'loading') && (
-              <div
-                style={{
-                  position: 'absolute',
-                  top: '12px',
-                  right: '12px',
-                  zIndex: 460,
-                  backgroundColor: 'rgba(255,255,255,0.95)',
-                  border: '1px solid #1A1A1A',
-                  padding: '7px 12px',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '8px',
-                  fontSize: '11px',
-                  fontWeight: '600',
-                  color: '#1A1A1A',
-                  letterSpacing: '0.05em',
-                  textTransform: 'uppercase',
-                }}
-              >
-                <span className="w-3.5 h-3.5 border-2 border-gray-300 border-t-gray-900 rounded-full animate-spin inline-block" />
-                Loading Level {currentLevel}...
-              </div>
-            )}
-
-            {/* Level 3: Collapsible "Unmapped Villages (No GPS)" Side Drawer */}
-            {currentLevel === 3 && unmappedVillages.length > 0 && (
-              <div
-                style={{
-                  position: 'absolute',
-                  top: '12px',
-                  left: '52px',
-                  zIndex: 455,
-                  width: '260px',
-                  maxWidth: 'calc(100% - 68px)',
-                  backgroundColor: 'rgba(255, 255, 255, 0.97)',
-                  border: '1px solid #1A1A1A',
-                  boxShadow: '0 6px 18px rgba(0,0,0,0.12)',
-                }}
-              >
-                <button
-                  type="button"
-                  onClick={() => setUnmappedDrawerOpen((v) => !v)}
-                  style={{
-                    width: '100%',
-                    border: 'none',
-                    backgroundColor: '#FFFBEB',
-                    borderBottom: unmappedDrawerOpen ? '1px solid #FDE68A' : 'none',
-                    padding: '8px 10px',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    cursor: 'pointer',
-                    fontSize: '10.5px',
-                    fontWeight: '700',
-                    color: '#92400E',
-                    textTransform: 'uppercase',
-                    letterSpacing: '0.04em',
+            {/* LEVEL 2 FALLBACK: Focused Township Anchor Ring when VT GeoJSON is absent */}
+            {isBubbleFallbackL2 && selectedTownship?.coords && (
+              <>
+                <CircleMarker
+                  center={selectedTownship.coords}
+                  radius={34}
+                  pathOptions={{
+                    fillColor: '#EA580C',
+                    fillOpacity: 0.16,
+                    color: '#1A1A1A',
+                    weight: 2,
+                    dashArray: '6 4',
                   }}
                 >
-                  <span className="flex items-center gap-1.5">
-                    <MapPin size={12} />
-                    Unmapped (No GPS): {unmappedVillages.length}
-                  </span>
-                  {unmappedDrawerOpen ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
-                </button>
-                {unmappedDrawerOpen && (
-                  <div style={{ maxHeight: '220px', overflowY: 'auto', padding: '6px 10px' }}>
-                    <div style={{ fontSize: '10px', color: '#6B7280', marginBottom: '6px' }}>
-                      Add lat/lng in <code style={{ fontFamily: 'var(--font-mono)' }}>geo_village_coords</code> to plot these points:
-                    </div>
-                    {unmappedVillages.map((v, i) => (
-                      <div
-                        key={`${v.village_pcode || v.village_name}-${i}`}
-                        style={{
-                          display: 'flex',
-                          justifyContent: 'space-between',
-                          alignItems: 'center',
-                          gap: '8px',
-                          padding: '5px 0',
-                          borderTop: i > 0 ? '1px solid #F3F4F6' : 'none',
-                          fontSize: '11px',
-                        }}
-                      >
-                        <span style={{ color: '#1F2937', fontWeight: '500', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                          {v.village_name}
-                        </span>
-                        <span style={{ fontFamily: 'var(--font-mono)', fontWeight: '600', color: '#111827', flexShrink: 0 }}>
-                          {formatNum(v[activeMetric])}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
+                  <Tooltip sticky direction="auto" opacity={0.97} className="tps-map-tooltip">
+                    <div
+                      dangerouslySetInnerHTML={{
+                        __html: buildFeatureTooltipHtml({
+                          title: selectedTownship.key,
+                          subtitle: selectedTownship.nameMm,
+                          badge: `${vtStats.length} Village Tracts / Towns`,
+                          coordsText: `${selectedTownship.coords[0].toFixed(4)}, ${selectedTownship.coords[1].toFixed(4)}`,
+                          record: {
+                            total_population: kpiSummary.population,
+                            household_count: kpiSummary.households,
+                            male_count: kpiSummary.male,
+                            female_count: kpiSummary.female,
+                          },
+                          activeMetricKey: activeMetric,
+                        }),
+                      }}
+                    />
+                  </Tooltip>
+                </CircleMarker>
+                <Marker
+                  position={selectedTownship.coords}
+                  interactive={false}
+                  icon={createBubbleLabelIcon(
+                    selectedTownship.key,
+                    `${vtStats.length} Tracts`,
+                    kpiSummary.population > 0,
+                    34
+                  )}
+                />
+              </>
             )}
 
-            {/* Floating Bottom-Right Legend (Color Range for L1–L2, Circle Scale for L3) */}
+            {/* LEVEL 3: Proportional GPS CircleMarkers for Wards & Villages */}
+            {currentLevel === 3 &&
+              mappedVillages.map((row, idx) => {
+                const metricVal = Number(row[activeMetric]) || 0;
+                const radius = computeCircleRadius(metricVal, choroplethScale.maxVal);
+                const fillColor = choroplethScale.getColor(metricVal);
+                const lat = Number(row.lat);
+                const lng = Number(row.lng);
+                const tooltipHtml = buildFeatureTooltipHtml({
+                  title: row.village_name || row.village_pcode || 'Village',
+                  pcode: row.village_pcode || '',
+                  badge: row.is_ward ? 'Ward' : 'Village',
+                  coordsText: `${lat.toFixed(5)}, ${lng.toFixed(5)}`,
+                  record: row,
+                  activeMetricKey: activeMetric,
+                });
+
+                return (
+                  <CircleMarker
+                    key={`${row.village_pcode || row.village_name}-${idx}`}
+                    center={[lat, lng]}
+                    radius={radius}
+                    pathOptions={{
+                      fillColor,
+                      fillOpacity: 0.85,
+                      color: row.is_ward ? '#111827' : '#7C2D12',
+                      weight: row.is_ward ? 2 : 1.5,
+                    }}
+                    eventHandlers={{
+                      mouseover: (e) => {
+                        e.target.setStyle({ weight: 3, fillOpacity: 0.96 });
+                        e.target.bringToFront();
+                      },
+                      mouseout: (e) => {
+                        e.target.setStyle({
+                          weight: row.is_ward ? 2 : 1.5,
+                          fillOpacity: 0.85,
+                        });
+                      },
+                    }}
+                  >
+                    <Tooltip sticky direction="auto" opacity={0.97} className="tps-map-tooltip">
+                      <div dangerouslySetInnerHTML={{ __html: tooltipHtml }} />
+                    </Tooltip>
+                  </CircleMarker>
+                );
+              })}
+          </MapContainer>
+
+          {/* Loading Spinner Overlay */}
+          {isBusy && (
             <div
               style={{
                 position: 'absolute',
-                bottom: '16px',
-                right: '16px',
-                zIndex: 450,
-                backgroundColor: 'rgba(255, 255, 255, 0.96)',
+                top: '12px',
+                right: '12px',
+                zIndex: 460,
+                backgroundColor: 'rgba(255,255,255,0.95)',
                 border: '1px solid #1A1A1A',
-                padding: '10px 12px',
-                minWidth: '160px',
-                boxShadow: '0 4px 14px rgba(0, 0, 0, 0.12)',
+                padding: '7px 12px',
+                display: 'flex',
+                alignItems: 'center',
+                gap: '8px',
+                fontSize: '11px',
+                fontWeight: '600',
+                color: '#1A1A1A',
+                letterSpacing: '0.05em',
+                textTransform: 'uppercase',
               }}
             >
-              {currentLevel === 3 ? (
-                <CircleSizeLegend
-                  metricLabel={activeMetricMeta.label}
-                  maxVal={choroplethScale.maxVal}
-                  getColor={choroplethScale.getColor}
-                />
-              ) : (
-                <>
-                  <div
-                    style={{
-                      fontSize: '10px',
-                      fontWeight: '700',
-                      color: '#1A1A1A',
-                      textTransform: 'uppercase',
-                      letterSpacing: '0.05em',
-                      marginBottom: '6px',
-                      paddingBottom: '5px',
-                      borderBottom: '1px solid #E5E7EB',
-                    }}
-                  >
-                    {activeMetricMeta.label}
-                  </div>
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-                    {choroplethScale.legendItems.map((item) => (
-                      <div key={item.label} style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '10.5px', color: '#374151' }}>
-                        <span
+              <span className="w-3.5 h-3.5 border-2 border-gray-300 border-t-gray-900 rounded-full animate-spin inline-block" />
+              Loading Level {currentLevel}...
+            </div>
+          )}
+
+          {/* LEVEL 2 FALLBACK: Interactive Clickable Village Tracts Panel overlaid on Map */}
+          {isBubbleFallbackL2 && (
+            <div
+              style={{
+                position: 'absolute',
+                top: '12px',
+                left: '52px',
+                zIndex: 455,
+                width: '285px',
+                maxWidth: 'calc(100% - 68px)',
+                backgroundColor: 'rgba(255, 255, 255, 0.97)',
+                border: '1px solid #1A1A1A',
+                boxShadow: '0 6px 18px rgba(0,0,0,0.14)',
+              }}
+            >
+              <button
+                type="button"
+                onClick={() => setVtDrawerOpen((v) => !v)}
+                style={{
+                  width: '100%',
+                  border: 'none',
+                  backgroundColor: '#FAFAFA',
+                  borderBottom: vtDrawerOpen ? '1px solid #E5E7EB' : 'none',
+                  padding: '8px 10px',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  cursor: 'pointer',
+                  fontSize: '10.5px',
+                  fontWeight: '700',
+                  color: '#1A1A1A',
+                  textTransform: 'uppercase',
+                  letterSpacing: '0.04em',
+                }}
+              >
+                <span className="flex items-center gap-1.5">
+                  <Layers size={12} />
+                  {selectedTownship?.key} Tracts ({vtStats.length})
+                </span>
+                {vtDrawerOpen ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+              </button>
+              {vtDrawerOpen && (
+                <div style={{ maxHeight: '280px', overflowY: 'auto' }}>
+                  {loadingL2 ? (
+                    <div style={{ padding: '12px', fontSize: '11px', color: '#6B7280' }}>Loading tracts...</div>
+                  ) : vtStats.length === 0 ? (
+                    <div style={{ padding: '12px', fontSize: '11px', color: '#6B7280' }}>No records in this township yet.</div>
+                  ) : (
+                    vtStats.map((vt, i) => {
+                      const val = Number(vt[activeMetric]) || 0;
+                      return (
+                        <button
+                          key={`${vt.vt_pcode}-${i}`}
+                          type="button"
+                          onClick={() => handleTableRowClick(vt)}
+                          className="w-full text-left hover:bg-gray-100 transition-colors"
                           style={{
-                            width: '14px',
-                            height: '14px',
-                            backgroundColor: item.color,
-                            border: '1px solid #9CA3AF',
-                            display: 'inline-block',
-                            flexShrink: 0,
+                            border: 'none',
+                            borderTop: i > 0 ? '1px solid #F3F4F6' : 'none',
+                            backgroundColor: 'transparent',
+                            padding: '7px 10px',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            gap: '8px',
+                            cursor: 'pointer',
+                            fontSize: '11px',
                           }}
-                        />
-                        <span style={{ fontFamily: 'var(--font-mono)' }}>{item.label}</span>
-                      </div>
-                    ))}
-                  </div>
-                  <div style={{ fontSize: '9.5px', color: '#6B7280', marginTop: '7px', paddingTop: '5px', borderTop: '1px solid #F3F4F6' }}>
-                    {currentLevel === 1 ? 'Click a township to drill down' : 'Click a village tract for GPS points'}
-                  </div>
-                </>
+                        >
+                          <span className="flex items-center gap-1.5 min-w-0">
+                            <span
+                              style={{
+                                width: '9px',
+                                height: '9px',
+                                borderRadius: '9999px',
+                                backgroundColor: choroplethScale.getColor(val),
+                                border: '1px solid #374151',
+                                flexShrink: 0,
+                              }}
+                            />
+                            <span style={{ color: '#111827', fontWeight: '500', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                              {vt.vt_name}
+                            </span>
+                          </span>
+                          <span className="flex items-center gap-1 shrink-0" style={{ fontFamily: 'var(--font-mono)', fontWeight: '700', color: '#111827', fontSize: '10.5px' }}>
+                            {formatNum(val)}
+                            <ChevronRight size={12} className="text-gray-400" />
+                          </span>
+                        </button>
+                      );
+                    })
+                  )}
+                </div>
               )}
             </div>
+          )}
+
+          {/* LEVEL 3: Collapsible "Unmapped Villages (No GPS)" Drawer */}
+          {currentLevel === 3 && unmappedVillages.length > 0 && (
+            <div
+              style={{
+                position: 'absolute',
+                top: '12px',
+                left: '52px',
+                zIndex: 455,
+                width: '265px',
+                maxWidth: 'calc(100% - 68px)',
+                backgroundColor: 'rgba(255, 255, 255, 0.97)',
+                border: '1px solid #1A1A1A',
+                boxShadow: '0 6px 18px rgba(0,0,0,0.12)',
+              }}
+            >
+              <button
+                type="button"
+                onClick={() => setUnmappedDrawerOpen((v) => !v)}
+                style={{
+                  width: '100%',
+                  border: 'none',
+                  backgroundColor: '#FFFBEB',
+                  borderBottom: unmappedDrawerOpen ? '1px solid #FDE68A' : 'none',
+                  padding: '8px 10px',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  cursor: 'pointer',
+                  fontSize: '10.5px',
+                  fontWeight: '700',
+                  color: '#92400E',
+                  textTransform: 'uppercase',
+                  letterSpacing: '0.04em',
+                }}
+              >
+                <span className="flex items-center gap-1.5">
+                  <MapPin size={12} />
+                  Unmapped (No GPS): {unmappedVillages.length}
+                </span>
+                {unmappedDrawerOpen ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+              </button>
+              {unmappedDrawerOpen && (
+                <div style={{ maxHeight: '220px', overflowY: 'auto', padding: '6px 10px' }}>
+                  <div style={{ fontSize: '10px', color: '#6B7280', marginBottom: '6px' }}>
+                    Add lat/lng in <code style={{ fontFamily: 'var(--font-mono)' }}>geo_village_coords</code> to plot these points:
+                  </div>
+                  {unmappedVillages.map((v, i) => (
+                    <div
+                      key={`${v.village_pcode || v.village_name}-${i}`}
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        gap: '8px',
+                        padding: '5px 0',
+                        borderTop: i > 0 ? '1px solid #F3F4F6' : 'none',
+                        fontSize: '11px',
+                      }}
+                    >
+                      <span style={{ color: '#1F2937', fontWeight: '500', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {v.village_name}
+                      </span>
+                      <span style={{ fontFamily: 'var(--font-mono)', fontWeight: '600', color: '#111827', flexShrink: 0 }}>
+                        {formatNum(v[activeMetric])}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Floating Bottom-Right Legend (adapts to Bubble Mode, Polygon Mode, or Level 3 GPS) */}
+          <div
+            style={{
+              position: 'absolute',
+              bottom: '16px',
+              right: '16px',
+              zIndex: 450,
+              backgroundColor: 'rgba(255, 255, 255, 0.96)',
+              border: '1px solid #1A1A1A',
+              padding: '10px 12px',
+              minWidth: '168px',
+              boxShadow: '0 4px 14px rgba(0, 0, 0, 0.14)',
+            }}
+          >
+            {currentLevel === 3 ? (
+              <CircleScaleLegend
+                title={`${activeMetricMeta.label} (GPS)`}
+                maxVal={choroplethScale.maxVal}
+                getColor={choroplethScale.getColor}
+                radiusFn={computeCircleRadius}
+                maxDisplayDiameter={34}
+                footnote={`Radius ${CIRCLE_MIN_RADIUS}px – ${CIRCLE_MAX_RADIUS}px`}
+              />
+            ) : isBubbleFallbackL1 ? (
+              <CircleScaleLegend
+                title={`${activeMetricMeta.label}`}
+                maxVal={choroplethScale.maxVal}
+                getColor={choroplethScale.getColor}
+                radiusFn={computeTownshipBubbleRadius}
+                maxDisplayDiameter={40}
+                zeroLabel="0 (Unreported)"
+                footnote={`Bubbles ${TOWNSHIP_MIN_RADIUS}px – ${TOWNSHIP_MAX_RADIUS}px · Click to drill down`}
+              />
+            ) : (
+              <>
+                <div
+                  style={{
+                    fontSize: '10px',
+                    fontWeight: '700',
+                    color: '#1A1A1A',
+                    textTransform: 'uppercase',
+                    letterSpacing: '0.05em',
+                    marginBottom: '6px',
+                    paddingBottom: '5px',
+                    borderBottom: '1px solid #E5E7EB',
+                  }}
+                >
+                  {activeMetricMeta.label}
+                </div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                  {choroplethScale.legendItems.map((item) => (
+                    <div key={item.label} style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '10.5px', color: '#374151' }}>
+                      <span
+                        style={{
+                          width: '14px',
+                          height: '14px',
+                          backgroundColor: item.color,
+                          border: '1px solid #9CA3AF',
+                          display: 'inline-block',
+                          flexShrink: 0,
+                        }}
+                      />
+                      <span style={{ fontFamily: 'var(--font-mono)' }}>{item.label}</span>
+                    </div>
+                  ))}
+                </div>
+                <div style={{ fontSize: '9.5px', color: '#6B7280', marginTop: '7px', paddingTop: '5px', borderTop: '1px solid #F3F4F6' }}>
+                  {currentLevel === 1 ? 'Click a township to drill down' : 'Click a village tract for Level 3'}
+                </div>
+              </>
+            )}
           </div>
-        )}
+        </div>
       </div>
 
-      {/* ── Level 3 Missing-GPS Notice Banner (when map card is hidden) ────── */}
-      {currentLevel === 3 && showMissingGeoCard && unmappedVillages.length > 0 && (
-        <div
-          style={{
-            border: '1px solid #FDE68A',
-            backgroundColor: '#FFFBEB',
-            padding: '10px 14px',
-            fontSize: '11.5px',
-            color: '#92400E',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '8px',
-          }}
-        >
-          <MapPin size={14} className="shrink-0" />
-          <span>
-            <strong>{unmappedVillages.length}</strong> village/ward record{unmappedVillages.length === 1 ? '' : 's'} in{' '}
-            <strong>{selectedVt?.vtName}</strong> do not have GPS coordinates yet. All counts remain visible in the table below.
-          </span>
-        </div>
-      )}
-
-      {/* ── Companion 3-Level Interactive Table ────────────────────────────── */}
+      {/* ── Companion 3-Level Interactive Table (synchronized with map) ────── */}
       <div style={{ border: '1px solid #E5E7EB', backgroundColor: '#FFFFFF' }}>
         <div
           style={{
@@ -1290,8 +1556,8 @@ const PopulationMap = ({ user }) => {
           {currentLevel < 3 && (
             <span style={{ fontSize: '10.5px', color: '#6B7280' }}>
               {currentLevel === 1
-                ? 'Click any township row to view Village Tracts & Towns'
-                : 'Click any row to view Wards & Villages (Level 3)'}
+                ? 'Click any township circle or row to drill down into Village Tracts & Towns'
+                : 'Click any row or map tract to view Wards & Villages (Level 3)'}
             </span>
           )}
         </div>
@@ -1302,7 +1568,7 @@ const PopulationMap = ({ user }) => {
               <tr style={{ backgroundColor: '#FAFAFA', borderBottom: '1px solid #E5E7EB' }}>
                 <th style={{ padding: '10px 14px', textAlign: 'left', fontSize: '10px', fontWeight: '600', color: '#737373', textTransform: 'uppercase', letterSpacing: '0.05em' }}>#</th>
                 <th style={{ padding: '10px 14px', textAlign: 'left', fontSize: '10px', fontWeight: '600', color: '#737373', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-                  {currentLevel === 3 ? 'Ward / Village' : currentLevel === 2 ? 'Village Tract / Town' : 'Ta\'ang Township'}
+                  {currentLevel === 3 ? 'Ward / Village' : currentLevel === 2 ? 'Village Tract / Town' : "Ta'ang Township"}
                 </th>
                 <th style={{ padding: '10px 14px', textAlign: 'left', fontSize: '10px', fontWeight: '600', color: '#737373', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
                   {currentLevel === 3 ? 'Type / GPS' : currentLevel === 2 ? 'VT P-Code' : 'Myanmar Name'}
